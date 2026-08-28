@@ -27,6 +27,11 @@ const { data: pageData, error } = await useAsyncData(`page-${slugString.value}`,
   })
 )
 
+// 4. REGISTRO DEL MIDDLEWARE Y CONFIGURACIÓN BASE
+definePageMeta({
+  middleware: ['authenticated'] // ◄— Llama de forma síncrona a tu validador global
+})
+
 // 3. Estados Reactivos Críticos (¡Declarados una única vez sin duplicados!)
 const profileState = reactive<Record<string, any>>({})
 // const schemaMap: Record<string, any> = { profile: profileSchema }
@@ -34,14 +39,6 @@ const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
 const listaUsuariosDB = ref<{ id: number, email: string }[]>([])
-
-// watch(
-//   () => profileState,
-//   (newVal) => {
-//     console.log('🔄 profileState actualizado (en página):', JSON.stringify(newVal, null, 2))
-//   },
-//   { deep: true }
-// )
 
 // 4. Ciclo de vida Watch: Inicializa y descarga los datos de base de datos
 watch(pageData, async (newPage) => {
@@ -164,14 +161,23 @@ async function onSubmit(event: FormSubmitEvent<any>, apiPutUrl: string) {
       }
     })
 
-    // Lanzamos la inserción hacia PostgreSQL enviando el payload limpio de objetos
-    const inserted = await $fetch(apiPutUrl || '/api/db/save-form?table=propiedades', {
-      method: 'POST',
+    const esEdicion = payloadParaPostgres.id !== undefined && payloadParaPostgres.id !== null
+    const metodoHttp = esEdicion ? 'PUT' : 'POST'
+
+    const urlFinal = esEdicion
+      ? `${apiPutUrl || '/api/db/save-form?table=propiedades'}&id=${payloadParaPostgres.id}`
+      : (apiPutUrl || '/api/db/save-form?table=propiedades')
+
+    await $fetch(urlFinal, {
+      method: metodoHttp,
       body: payloadParaPostgres
     })
-    console.log('INSERTADO:', inserted)
 
-    toast.add({ title: 'Éxito', description: 'Cambios grabados con éxito.', color: 'success' })
+    toast.add({
+      title: 'Éxito',
+      description: esEdicion ? 'Registro modificado con éxito.' : 'Cambios grabados con éxito.',
+      color: 'success'
+    })
 
     // Limpiamos los inputs del formulario de forma reactiva (Se queda igual...)
     Object.keys(profileState).forEach((key) => {
@@ -203,6 +209,74 @@ async function onSubmit(event: FormSubmitEvent<any>, apiPutUrl: string) {
   } catch (err) {
     toast.add({ title: 'Error', description: 'No se pudieron guardar los cambios.', color: 'error' })
   }
+}
+// En tu <script setup> de app/pages/[...slug].vue
+
+function cargarRegistroEnFormulario(row: any) {
+  if (!row) return
+
+  // 1. Limpiamos el formulario anterior por seguridad
+  Object.keys(profileState).forEach(key => { profileState[key] = null })
+
+  // 2. Volcamos las columnas fijas normales (id, calle, numero, etc.)
+  Object.keys(row).forEach(key => {
+    if (key !== 'datos_dinamicos' && key !== 'datosDinamicos') {
+      profileState[key] = row[key]
+    }
+  })
+
+  // 3. 👑 DESEMPAQUETADO EN CALIENTE: Si la fila tiene campos dinámicos en el JSONB,
+  // los extraemos y los subimos a los inputs correspondientes de la pantalla
+  const sacoJsonb = row.datos_dinamicos || row.datosDinamicos
+  if (sacoJsonb) {
+    const camposExtra = typeof sacoJsonb === 'string' ? JSON.parse(sacoJsonb) : sacoJsonb
+    Object.keys(camposExtra).forEach(key => {
+      profileState[key] = camposExtra[key]
+    })
+  }
+
+  // 4. Hacemos un scroll suave automático hacia arriba para que el usuario vea el formulario relleno
+  window.scrollTo({ top: 0, behavior: 'smooth' })
+}
+
+// Añadir un campo a la pestaña seleccionada
+function agregarCampoAPestaña() {
+  const id = nuevoCampo.id.trim()
+  const label = nuevoCampo.label.trim()
+  const formBlock = formTabsBlock.value
+
+  if (!id || !label || !formBlock?.tabs?.[tabSeleccionadaIdx.value]) {
+    toast.add({
+      title: 'Falta información',
+      description: 'Crea una pestaña y completa el ID y la etiqueta del campo.',
+      color: 'warning'
+    })
+    return
+  }
+
+  const tab = formBlock.tabs[tabSeleccionadaIdx.value]
+
+  if (!Array.isArray(tab.fields)) {
+    tab.fields = []
+  }
+
+  const fieldId = id.toLowerCase().replace(/\s+/g, '_')
+
+  tab.fields.push({
+    id: fieldId,
+    label,
+    type: nuevoCampo.type
+  })
+
+  // Inicializar el valor del campo en el estado del formulario
+  if (profileState[fieldId] === undefined) {
+    profileState[fieldId] =
+      nuevoCampo.type === 'checkbox' ? false : null
+  }
+
+  // Limpiar formulario
+  nuevoCampo.id = ''
+  nuevoCampo.label = ''
 }
 </script>
 
@@ -549,33 +623,87 @@ async function onSubmit(event: FormSubmitEvent<any>, apiPutUrl: string) {
                     </tr>
                   </thead>
 
-                  <!-- FILAS DE LA TABLA -->
+                  <!-- FILAS DE LA TABLA DINÁMICA SYNCRONIZADA -->
                   <tbody class="divide-y divide-gray-200 dark:divide-gray-800 text-gray-900 dark:text-gray-100">
                     <tr
-                      v-for="row in (dataRows[block.id] || [])"
-                      :key="row.id"
-                      class="hover:bg-gray-50/50 dark:hover:bg-gray-800/20 transition-colors"
+                      v-for="(row, rowIdx) in (dataRows[block.id] || [])"
+                      :key="rowIdx"
+                      @click="cargarRegistroEnFormulario(row)"
+                      class="hover:bg-gray-50/50 dark:hover:bg-gray-800/20 cursor-pointer transition-colors"
                     >
-                      <!-- CORRECCIÓN 2: Pasamos el objeto block completo -->
+                      <!-- 👑 UNIFICACIÓN MAESTRA: Forzamos el mismo orden del JSON de la cabecera -->
                       <td
                         v-for="col in getVisibleColumns(block)"
-                        :key="col.id"
-                        class="px-4 py-3 font-mono text-xs whitespace-nowrap"
+                        :key="col.id || col.key"
+                        class="px-4 py-3 text-sm font-mono text-xs whitespace-nowrap"
                       >
-                        {{ row[col.key] !== null && row[col.key] !== undefined ? row[col.key] : '-' }}
+                        <!-- Evaluamos la columna física (row[col.key]), el saco JSONB en CamelCase y SnakeCase.
+                             Si el valor es 0 o falso, lo respeta perfectamente gracias al operador '??' -->
+                        {{ row[col.key] ?? row.datosDinamicos?.[col.key] ?? row.datos_dinamicos?.[col.key] ?? '-' }}
                       </td>
                     </tr>
 
+                    <!-- Mensaje seguro de escape perfectamente sincronizado con el ancho dinámico -->
                     <tr v-if="!(dataRows[block.id] || []).length">
                       <td
                         :colspan="getVisibleColumns(block).length || 1"
-                        class="px-4 py-8 text-center text-xs text-gray-400 italic"
+                        class="px-4 py-8 text-center text-sm text-gray-400 italic"
                       >
                         No se encontraron registros en la tabla física de PostgreSQL.
                       </td>
                     </tr>
                   </tbody>
                 </table>
+              </div>
+            </div>
+
+            <!-- NUEVO COMPONENTE: FORMULARIO DINÁMICO POR PESTAÑAS -->
+            <div v-if="block.type === 'form-fields-tabs'" class="space-y-4 w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
+              <!-- 👑 COMPONENTE DE PESTAÑAS DE NUXT UI -->
+              <!-- Pasamos el array de pestañas mapeado para que la interfaz dibuje los botones superiores -->
+              <UTabs
+                :items="block.tabs || []"
+                class="w-full"
+                :ui="{ list: 'bg-gray-100 dark:bg-gray-800 p-1 rounded-lg' }"
+              >
+                <!-- Slot nativo para renderizar el contenido específico de la pestaña seleccionada -->
+                <template #item="{ item }">
+                  <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4 animate-fade-in">
+                    <!-- Iteramos únicamente los campos pertenecientes a esta pestaña activa -->
+                    <div
+                      v-for="field in item.fields"
+                      :key="field.id"
+                      class="w-full"
+                    >
+                      <UFormField :label="field.label">
+                        <!-- Input de tipo Texto estándar -->
+                        <UInput
+                          v-if="field.type === 'text' || field.type === 'number'"
+                          v-model="profileState[field.id]"
+                          :type="field.type"
+                          placeholder="Escribe aquí..."
+                        />
+
+                        <!-- Input de tipo Checkbox -->
+                        <UCheckbox
+                          v-else-if="field.type === 'checkbox'"
+                          v-model="profileState[field.id]"
+                          :label="field.label"
+                        />
+                      </UFormField>
+                    </div>
+                  </div>
+                </template>
+              </UTabs>
+
+              <!-- Botonera inferior de guardado (Tu botón verde "Grabar cambios" intacto) -->
+              <div class="flex justify-end pt-4 border-t border-gray-100 dark:border-gray-800 mt-4">
+                <UButton
+                  label="Grabar cambios"
+                  color="success"
+                  icon="i-lucide-save"
+                  @click="onSubmit"
+                />
               </div>
             </div>
           </div>

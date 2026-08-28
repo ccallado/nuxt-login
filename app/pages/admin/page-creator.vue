@@ -13,6 +13,7 @@ const router = useRouter()
 const toast = useToast()
 const isSaving = ref(false)
 const apiErrors = ref<any>(null)
+const mostrarDisenadorTabs = ref(false)
 
 const pageId = computed(() => route.query.id as string || null)
 const isEditing = computed(() => pageId.value !== null)
@@ -21,7 +22,11 @@ const isEditing = computed(() => pageId.value !== null)
 const formState = reactive({
   slug: '',
   title: '',
-  meta: { layout: 'dashboard-layout', middleware: ['authenticated'] },
+  meta: {
+    layout: 'dashboard-layout',
+    middleware: ['authenticated'],
+    obj_req: 'ADMIN',
+    act_req: '01' },
   content: {
     blocks: [] as any[]
   }
@@ -120,24 +125,52 @@ async function handlePublishPage() {
   isSaving.value = true
   apiErrors.value = null
 
-  // Forzamos el uso de la subcarpeta sin conflictos de comodines
+  // 1. Determinamos la URL y el método correcto (Tu lógica intacta)
   const url = isEditing.value ? `/api/pages/by-id/${pageId.value}` : '/api/pages/create'
   const method = isEditing.value ? 'PUT' : 'POST'
 
+  // 👑 2. SANEAMIENTO PROFUNDO DE METADATOS (Satisface Zod 422):
+  // Creamos un objeto limpio para meta forzando el formato Snake Case de PostgreSQL
+  const metaSaneado = {
+    layout: formState.meta?.layout || 'dashboard-layout',
+    middleware: formState.meta?.middleware || ['authenticated'],
+    // Capturamos obj_req o su variante en camelCase, asegurando un valor por defecto si viniera vacío
+    obj_req: formState.meta?.obj_req || formState.meta?.objReq || 'PROPIEDADES',
+    act_req: formState.meta?.act_req || formState.meta?.actReq || '01'
+  }
+
+  // 👑 3. SANEAMIENTO DE BLOQUES EN CALIENTE:
+  // Recorremos los bloques y nos aseguramos de que el de tipo 'form-fields-tabs'
+  // contenga las propiedades estructurales que Zod exige inspeccionar en la raíz
+  const bloquesSaneados = (formState.content?.blocks || []).map((block: any) => {
+    const clonBloque = { ...block }
+
+    if (clonBloque.type === 'form-fields-tabs') {
+      clonBloque.title = clonBloque.title || 'Formulario Modular'
+      clonBloque.description = clonBloque.description || 'Estructura por pestañas'
+      // Si Zod exige un array fields plano en la raíz, se lo entregamos inicializado
+      if (!clonBloque.fields) {
+        clonBloque.fields = []
+      }
+    }
+    return clonBloque
+  })
+
   try {
+    // 4. LANZAMIENTO ATÓMICO DEL FETCH
     await $fetch(url, {
       method: method,
-      // Enviamos directamente el árbol reactivo para que no se pierdan subpropiedades
       body: {
         slug: formState.slug,
         title: formState.title,
-        meta: { ...formState.meta },
+        meta: metaSaneado, // Inyectamos el objeto meta corregido y limpio
         content: {
-          blocks: formState.content.blocks // Mapeamos el array de bloques editados con sus columnas
+          blocks: bloquesSaneados // Inyectamos el array de bloques homologados
         }
       }
     })
 
+    // Alerta de éxito con el componente de Nuxt UI
     toast.add({
       title: isEditing.value ? '¡Cambios Guardados!' : '¡Página Creada!',
       description: 'La estructura se persistió correctamente en PostgreSQL.',
@@ -145,13 +178,169 @@ async function handlePublishPage() {
       icon: 'i-heroicons-check-circle'
     })
 
-    if (!isEditing.value) router.push('/admin/pages-list')
+    // Si es creación, redirigimos al listado principal
+    if (!isEditing.value) {
+      router.push('/admin/pages-list')
+    }
   } catch (error: any) {
-    if (error.data) apiErrors.value = error.data
-    toast.add({ title: 'Error al grabar', description: error.message || 'El servidor rechazó la operación.', color: 'error' })
+    // Capturamos el mapa de errores que devuelve Zod para que tu interfaz sepa qué pintar
+    if (error.data) {
+      apiErrors.value = error.data
+    }
+
+    const desgloseError = error.data?.message || 'La estructura no coincide con las reglas del backend (422).'
+
+    toast.add({
+      title: 'Error al grabar',
+      description: desgloseError,
+      color: 'error'
+    })
   } finally {
     isSaving.value = false
   }
+}
+
+// 1. Consumimos tu endpoint GET existente que devuelve todos los registros
+const { data: todosLosCamposSap } = await useFetch<any[]>('/api/admin/sap-object-fields', {
+  default: () => []
+})
+
+// 👑 2. UNIFICACIÓN MAESTRA EN EL FRONTEND:
+// Usamos un Set para eliminar duplicados de la columna 'objectName' de forma ultra-rápida,
+// y mapeamos el resultado hacia el formato de array de objetos { label, value } que exige Nuxt UI
+const listaObjetosSapDropdown = computed<string[]>(() => {
+  if (!todosLosCamposSap.value) return []
+
+  // Capturamos todos los nombres de objeto tolerando mayúsculas y minúsculas de Postgres
+  const todosLosNombres = todosLosCamposSap.value.map(c => c.objectName || c.object_name)
+
+  // El Set elimina los duplicados de golpe de forma ultra-rápida en el cliente
+  // Retornamos un array de strings limpio: ['ADMIN', 'USUARIO', 'PROPIEDADES']
+  return [...new Set(todosLosNombres)]
+})
+// ============================================================
+// BLOQUES ADICIONALES DE LA INTERFAZ
+// ============================================================
+
+const addStatBlock = () => {
+  formState.content.blocks.push({
+    id: `block_${Date.now()}`,
+    type: 'stat-cards',
+    title: 'Métricas / KPIs',
+    description: 'Indicadores principales.',
+    cards: [
+      {
+        label: 'Total',
+        value: 0,
+        icon: 'i-heroicons-chart-bar'
+      }
+    ]
+  })
+}
+
+const addLogsBlock = () => {
+  formState.content.blocks.push({
+    id: `block_${Date.now()}`,
+    type: 'sap-logs',
+    title: 'Historial de Auditoría',
+    description: 'Registro de actividad y operaciones.',
+    logs: []
+  })
+}
+
+const addCodeBlock = () => {
+  formState.content.blocks.push({
+    id: `block_${Date.now()}`,
+    type: 'code-viewer',
+    title: 'Visor de Código Técnico',
+    description: 'Código técnico o parámetros.',
+    code: ''
+  })
+}
+
+
+// ============================================================
+// DISEÑADOR DE FORMULARIO POR PESTAÑAS
+// ============================================================
+
+const nuevaTab = reactive({
+  label: '',
+  icon: ''
+})
+
+const nuevoCampo = reactive({
+  id: '',
+  label: '',
+  type: 'text'
+})
+
+const tabSeleccionadaId = ref('')
+
+// Helper para localizar el bloque de pestañas dentro de la matriz content.blocks
+function obtenerBloqueTabs() {
+  if (!formState.content) formState.content = { blocks: [] }
+  if (!formState.content.blocks) formState.content.blocks = []
+  return formState.content.blocks.find((b: any) => b.type === 'form-fields-tabs')
+}
+
+// 👑 FUNCIÓN A: Crea la pestaña de tu captura y asegura la reactividad
+function agregarPestaña() {
+  if (!nuevaTab.label) return
+
+  let formBlock = obtenerBloqueTabs()
+  if (!formBlock) {
+    formBlock = {
+      id: 'bloque-formulario-1',
+      type: 'form-fields-tabs',
+      title: 'Formulario por Pestañas',       // ◄— Campo obligatorio exigido por Zod
+      description: 'Estructura modular',      // ◄— Campo obligatorio exigido por Zod
+      fields: [],                             // ◄— Array raíz obligatorio exigido por Zod
+      tabs: []
+    }
+    formState.content.blocks.push(formBlock)
+  }
+
+  // Generamos un ID de texto limpio e inmutable para el bucle (ej: 'tab-general')
+  const idLimpio = `tab-${nuevaTab.label.toLowerCase().trim().replace(/\s+/g, '-')}`
+
+  formBlock.tabs.push({
+    id: idLimpio,
+    icon: nuevaTab.icon || 'i-lucide-folder',
+    label: nuevaTab.label,
+    fields: []
+  })
+
+  // Sincronizamos el selector con el ID que acaba de nacer
+  tabSeleccionadaId.value = idLimpio
+  nuevaTab.label = ''
+  nuevaTab.icon = ''
+}
+
+// 👑 FUNCIÓN B: Inserta el campo dentro de la pestaña activa de forma simétrica
+function agregarCampoAPestaña() {
+  if (!nuevoCampo.id || !nuevoCampo.label) return
+
+  const formBlock = obtenerBloqueTabs()
+  if (!formBlock || !formBlock.tabs) return
+
+  // Buscamos la pestaña exacta usando su ID de texto en vez del índice de posición
+  const tabActiva = formBlock.tabs.find((t: any) => t.id === tabSeleccionadaId.value)
+
+  if (!tabActiva) {
+    alert('Por favor, selecciona una pestaña válida.')
+    return
+  }
+
+  // Inyectamos el input con sus propiedades limpias
+  tabActiva.fields.push({
+    id: nuevoCampo.id.toLowerCase().trim().replace(/\s+/g, '_'),
+    type: nuevoCampo.type,
+    label: nuevoCampo.label
+  })
+
+  // Vaciamos los controles del campo para el siguiente
+  nuevoCampo.id = ''
+  nuevoCampo.label = ''
 }
 </script>
 
@@ -229,6 +418,39 @@ async function handlePublishPage() {
                   />
                 </UFormField>
               </div>
+              <div class="grid grid-cols-1 md:grid-cols-2 gap-4 border border-dashed border-primary-500/30 rounded-xl p-4 bg-primary-500/5 mb-4">
+                <!-- INPUT 1: OBJETO DE AUTORIZACIÓN SAP -->
+                <UFormField
+                  label="Objeto de Autorización SAP (obj_req) *"
+                  required
+                  description="Ejemplo: ADMIN, USUARIO, PROPIEDADES"
+                >
+                  <USelectMenu
+                    v-model="formState.meta.obj_req"
+                    :items="listaObjetosSapDropdown"
+                    value-attribute="value"
+                    option-attribute="label"
+                    placeholder="Selecciona un objeto SAP..."
+                    icon="i-lucide-shield-check"
+                    searchable
+                    search-placeholder="Escribe para buscar objeto..."
+                  />
+                </UFormField>
+
+                <!-- INPUT 2: ACTIVIDAD SAP -->
+                <UFormField
+                  label="Actividad SAP Requerida (act_req) *"
+                  required
+                  description="Por defecto '01' (Crear) o '03' (Visualizar)"
+                >
+                  <UInput
+                    v-model="formState.meta.act_req"
+                    placeholder="Ejemplo: 01"
+                    maxLength="2"
+                    icon="i-lucide-key-round"
+                  />
+                </UFormField>
+              </div>
             </UCard>
 
             <!-- Card de Componentes Inyectados -->
@@ -287,10 +509,110 @@ async function handlePublishPage() {
                       label="Visor Código"
                       @click="addCodeBlock"
                     />
+                    <UButton
+                      label="Form. por Pestañas"
+                      color="primary"
+                      size="sm"
+                      icon="i-lucide-layers"
+                      @click="mostrarDisenadorTabs = !mostrarDisenadorTabs"
+                    />
                   </div>
                 </div>
               </template>
 
+              <div
+                v-if="mostrarDisenadorTabs"
+                class="space-y-6 border border-gray-200 dark:border-gray-800 rounded-xl p-4 bg-gray-50 dark:bg-gray-900/50 mb-6"
+              >
+                <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-200 flex items-center gap-2">
+                  <UIcon name="i-lucide-layers" class="text-primary-500" />
+                  Diseñador de Formulario por Pestañas
+                </h3>
+
+                <!-- 1. Crear pestaña -->
+                <div class="p-3 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-lg space-y-3">
+                  <p class="text-xs font-medium text-gray-500 dark:text-gray-400">
+                    1. Crear Pestaña Contenedora
+                  </p>
+
+                  <div class="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                    <UInput
+                      v-model="nuevaTab.label"
+                      placeholder="Nombre de la pestaña (ej: Características)"
+                      size="sm"
+                    />
+
+                    <UInput
+                      v-model="nuevaTab.icon"
+                      placeholder="Icono (ej: i-lucide-sliders)"
+                      size="sm"
+                    />
+                  </div>
+
+                  <UButton
+                    label="Añadir Pestaña"
+                    color="primary"
+                    variant="soft"
+                    block
+                    size="sm"
+                    icon="i-lucide-plus"
+                    @click="agregarPestaña"
+                  />
+                </div>
+
+                <div
+                  v-if="obtenerBloqueTabs()?.tabs?.length"
+                  class="p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl space-y-4"
+                >
+                  <p class="text-xs font-medium text-gray-400 font-mono">2. Insertar Inputs en Pestaña Activa</p>
+
+                  <UFormField label="Pestaña de Destino">
+                    <!-- 👑 CAMBIO MAESTRO: Conectamos v-model al tabSeleccionadaId (String ID) -->
+                    <USelect
+                      v-model="tabSeleccionadaId"
+                      placeholder="Selecciona una pestaña..."
+                      class="w-full"
+                      :items="obtenerBloqueTabs().tabs.map(t => ({ value: t.id, label: `${t.label} (${t.fields?.length || 0} campos)` }))"
+                    />
+                  </UFormField>
+
+                  <!-- Inputs inferiores desbloqueados e inmunes a nulos -->
+                  <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
+
+                    <UFormField label="ID en BD (ej: calle)">
+                      <UInput v-model="nuevoCampo.id" placeholder="ID (ej: calle)" size="sm" />
+                    </UFormField>
+
+                    <UFormField label="Etiqueta visual">
+                      <UInput v-model="nuevoCampo.label" placeholder="Etiqueta" size="sm" />
+                    </UFormField>
+
+                    <UFormField label="Tipo de Control">
+                      <!-- Usamos el USelect oficial para evitar que el navegador lo dibuje opaco -->
+                      <USelect
+                        v-model="nuevoCampo.type"
+                        :items="[
+                          { value: 'text', label: 'Texto' },
+                          { value: 'number', label: 'Número' },
+                          { value: 'checkbox', label: 'Booleano' }
+                        ]"
+                        size="sm"
+                        class="w-full"
+                      />
+                    </UFormField>
+                  </div>
+
+                  <UButton
+                    label="Inyectar Campo a Pestaña"
+                    color="success"
+                    variant="subtle"
+                    block
+                    size="sm"
+                    icon="i-lucide-arrow-right"
+                    @click="agregarCampoAPestaña"
+                  />
+                </div>
+              </div>
               <!-- Mensaje si el array de bloques está vacío -->
               <div
                 v-if="formState.content.blocks.length === 0"

@@ -150,6 +150,10 @@ export const propiedades = pgTable('propiedades', {
   letra: text('letra'),
   descripcion: text('descripcion').notNull(),
   propietarioId: integer('propietarioId').notNull().references(() => users.id, { onDelete: 'cascade' }),
+  // 👑 COLUMNA ANTIVUELCO JSONB:
+  // Aquí es donde meteremos todos los campos inventados (ej: metros, tieneAscensor, color, etc.)
+  // Le forzamos el tipo Record<string, any> para que TypeScript no proteste
+  datosDinamicos: jsonb('datos_dinamicos').$type<Record<string, any>>().default({}),
   createdAt: timestamp().notNull().defaultNow(),
   creadaPorId: integer('creadaPorId').notNull().references(() => users.id, { onDelete: 'cascade' }),
   modifiedAt: timestamp().notNull().defaultNow(),

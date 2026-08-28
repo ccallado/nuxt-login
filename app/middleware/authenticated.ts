@@ -16,9 +16,33 @@ export default defineNuxtRouteMiddleware(async (to) => {
   if (!loggedIn.value) return
 
   // 2. FILTRO DE METADATOS SAP
-  const autobj = to.meta.autobj as string[] | undefined
-  const autact = to.meta.autact as string[] | undefined
-  const autvar = to.meta.autvar as Record<string, string> | undefined
+  let autobj = to.meta.autobj as string[] | undefined
+  let autact = to.meta.autact as string[] | undefined
+  let autvar = to.meta.autvar as Record<string, string> | undefined
+
+  if ((!autobj || autobj.length === 0) && to.params.slug) {
+    const slugActivo = Array.isArray(to.params.slug) ? to.params.slug.join('/') : to.params.slug
+    const cleanSlug = slugActivo.replace(/^\/+|\/+$/g, '')
+
+    try {
+      // Llamamos a tu API real de public.pages
+      const freshPage = await $fetch<any>(`/api/pages/${cleanSlug}`)
+
+      if (freshPage?.meta) {
+        // Almacenamos la definición en la ruta para que la pantalla [...slug].vue no tenga que volver a descargarla
+        to.meta.pageData = freshPage
+
+        // Inyectamos los campos jsonb de tu tabla public.pages en las variables de control
+        autobj = freshPage.meta.obj_req ? [freshPage.meta.obj_req] : []
+        autact = freshPage.meta.act_req ? [freshPage.meta.act_req] : ['03']
+        autvar = freshPage.meta.var_req ? { FIELD: freshPage.meta.var_req } : {}
+
+        console.log(`🔒 [SEGURIDAD] Ruta dinámica /${cleanSlug} blindada asíncronamente con: ${freshPage.meta.obj_req}`)
+      }
+    } catch (err) {
+      console.warn('⚠️ No se pudieron validar los metadatos de seguridad dinámicos de Postgres.')
+    }
+  }
 
   // Si la página de destino no requiere autorizaciones específicas SAP, permitimos el acceso libre
   if (!autobj || autobj.length === 0) {

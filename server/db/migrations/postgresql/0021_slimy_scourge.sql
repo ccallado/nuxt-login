@@ -1,0 +1,1 @@
+ALTER TABLE "propiedades" ADD COLUMN "datos_dinamicos" jsonb DEFAULT '{}'::jsonb;

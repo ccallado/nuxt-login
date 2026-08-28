@@ -7,7 +7,9 @@ export const createPageSchema = z.object({
   title: z.string().min(1),
   meta: z.object({
     layout: z.string().optional().default('default'),
-    middleware: z.array(z.string()).optional().default([])
+    middleware: z.array(z.string()).optional().default([]),
+    obj_req: z.string().min(1, 'El objeto de autorización (obj_req) es obligatorio'),
+    act_req: z.string().min(2, 'La actividad SAP (act_req) debe tener 2 caracteres') // Ej: '01', '02', '03'
   }).optional(),
   content: z.object({
     blocks: z.array(
