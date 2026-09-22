@@ -109,6 +109,26 @@ onMounted(async () => {
               if (block.tableName === undefined) block.tableName = 'propiedades'
               if (!block.availableColumns) block.availableColumns = [{ id: 'id', label: 'ID Registro', visible: true }]
             }
+            if (block.type === 'form-fields-tabs') {
+              if (!Array.isArray(block.tabs)) block.tabs = []
+              block.tabs.forEach((tab: any) => {
+                if (!Array.isArray(tab.blocks)) tab.blocks = []
+                if (Array.isArray(tab.fields)) {
+                  tab.blocks.push({
+                    id: `block_${Date.now()}_migration`,
+                    type: 'form-fields',
+                    title: tab.label,
+                    description: 'Formulario migrado',
+                    fields: tab.fields
+                  })
+                  tab.fields = undefined
+                }
+              })
+              if (block.tabs[0]?.id) {
+                tabSeleccionadaId.value = block.tabs[0].id
+                mostrarDisenadorTabs.value = true
+              }
+            }
           })
         }
       }
@@ -148,10 +168,19 @@ async function handlePublishPage() {
     if (clonBloque.type === 'form-fields-tabs') {
       clonBloque.title = clonBloque.title || 'Formulario Modular'
       clonBloque.description = clonBloque.description || 'Estructura por pestañas'
-      // Si Zod exige un array fields plano en la raíz, se lo entregamos inicializado
-      if (!clonBloque.fields) {
-        clonBloque.fields = []
-      }
+      clonBloque.tabs = clonBloque.tabs || []
+      // Asegurar que cada tab tenga blocks
+      clonBloque.tabs = clonBloque.tabs.map((tab: any) => {
+        const clonTab = { ...tab }
+        if (!Array.isArray(clonTab.blocks)) clonTab.blocks = []
+        return clonTab
+      })
+      // Para compatibilidad con APIs que esperan fields en raíz, sincronizamos
+      clonBloque.fields = clonBloque.tabs.flatMap((t: any) =>
+        (t.blocks || [])
+          .filter((b: any) => b.type === 'form-fields')
+          .flatMap((b: any) => b.fields || [])
+      )
     }
     return clonBloque
   })
@@ -258,7 +287,6 @@ const addCodeBlock = () => {
   })
 }
 
-
 // ============================================================
 // DISEÑADOR DE FORMULARIO POR PESTAÑAS
 // ============================================================
@@ -276,71 +304,190 @@ const nuevoCampo = reactive({
 
 const tabSeleccionadaId = ref('')
 
-// Helper para localizar el bloque de pestañas dentro de la matriz content.blocks
+const tiposCampo = [
+  { value: 'text', label: 'Texto' },
+  { value: 'number', label: 'Número' },
+  { value: 'checkbox', label: 'Booleano' }
+]
+
+function valorSelect(raw: unknown): string {
+  if (!raw) return ''
+  if (typeof raw === 'string') return raw
+  if (typeof raw === 'object' && raw !== null && 'value' in raw) {
+    return String((raw as { value: unknown }).value ?? '')
+  }
+  return String(raw)
+}
+
 function obtenerBloqueTabs() {
   if (!formState.content) formState.content = { blocks: [] }
   if (!formState.content.blocks) formState.content.blocks = []
   return formState.content.blocks.find((b: any) => b.type === 'form-fields-tabs')
 }
 
-// 👑 FUNCIÓN A: Crea la pestaña de tu captura y asegura la reactividad
+const bloqueTabs = computed(() => obtenerBloqueTabs())
+
+const opcionesPestañas = computed(() =>
+  (bloqueTabs.value?.tabs || []).map((t: any) => ({
+    value: t.id,
+    label: `${t.label} (${t.fields?.length || 0} campos)`
+  }))
+)
+
+const tabActiva = computed(() => {
+  const id = valorSelect(tabSeleccionadaId.value)
+  return bloqueTabs.value?.tabs?.find((t: any) => t.id === id)
+})
+
+const camposTabActiva = computed(() => tabActiva.value?.fields || [])
+
 function agregarPestaña() {
   if (!nuevaTab.label) return
 
   let formBlock = obtenerBloqueTabs()
   if (!formBlock) {
     formBlock = {
-      id: 'bloque-formulario-1',
+      id: `block_${Date.now()}`,
       type: 'form-fields-tabs',
-      title: 'Formulario por Pestañas',       // ◄— Campo obligatorio exigido por Zod
-      description: 'Estructura modular',      // ◄— Campo obligatorio exigido por Zod
-      fields: [],                             // ◄— Array raíz obligatorio exigido por Zod
+      title: 'Formulario por Pestañas',
+      description: 'Estructura modular',
+      fields: [],
       tabs: []
     }
     formState.content.blocks.push(formBlock)
   }
 
-  // Generamos un ID de texto limpio e inmutable para el bucle (ej: 'tab-general')
+  if (!Array.isArray(formBlock.tabs)) {
+    formBlock.tabs = []
+  }
+
   const idLimpio = `tab-${nuevaTab.label.toLowerCase().trim().replace(/\s+/g, '-')}`
 
   formBlock.tabs.push({
     id: idLimpio,
     icon: nuevaTab.icon || 'i-lucide-folder',
     label: nuevaTab.label,
-    fields: []
+    blocks: []
   })
 
-  // Sincronizamos el selector con el ID que acaba de nacer
   tabSeleccionadaId.value = idLimpio
   nuevaTab.label = ''
   nuevaTab.icon = ''
+  mostrarDisenadorTabs.value = true
 }
 
-// 👑 FUNCIÓN B: Inserta el campo dentro de la pestaña activa de forma simétrica
-function agregarCampoAPestaña() {
-  if (!nuevoCampo.id || !nuevoCampo.label) return
+// Tipos de bloque que se pueden agregar dentro de una pestaña
+const tipoBloquePestana = ref('form-fields')
+const tiposBloquePestana = [
+  { value: 'form-fields', label: 'Formulario' },
+  { value: 'dynamic-table', label: 'Tabla Dinámica' },
+  { value: 'stat-cards', label: 'Indicadores (KPIs)' },
+  { value: 'code-viewer', label: 'Visor de Código' }
+]
 
+function agregarBloqueAPestana() {
   const formBlock = obtenerBloqueTabs()
   if (!formBlock || !formBlock.tabs) return
 
-  // Buscamos la pestaña exacta usando su ID de texto en vez del índice de posición
-  const tabActiva = formBlock.tabs.find((t: any) => t.id === tabSeleccionadaId.value)
+  const tabDestino = formBlock.tabs.find((t: any) => t.id === valorSelect(tabSeleccionadaId.value))
 
-  if (!tabActiva) {
-    alert('Por favor, selecciona una pestaña válida.')
+  if (!tabDestino) {
+    toast.add({
+      title: 'Selecciona una pestaña',
+      description: 'Elige la pestaña de destino antes de inyectar el bloque.',
+      color: 'warning'
+    })
     return
   }
 
-  // Inyectamos el input con sus propiedades limpias
-  tabActiva.fields.push({
-    id: nuevoCampo.id.toLowerCase().trim().replace(/\s+/g, '_'),
-    type: nuevoCampo.type,
-    label: nuevoCampo.label
-  })
+  if (!Array.isArray(tabDestino.blocks)) {
+    tabDestino.blocks = []
+  }
 
-  // Vaciamos los controles del campo para el siguiente
-  nuevoCampo.id = ''
-  nuevoCampo.label = ''
+  const tipo = valorSelect(tipoBloquePestana.value) || 'form-fields'
+  const newId = `block_${Date.now()}`
+
+  if (tipo === 'form-fields') {
+    tabDestino.blocks.push({
+      id: newId,
+      type: 'form-fields',
+      title: 'Formulario en Pestaña',
+      description: 'Formulario embebido',
+      formId: 'dynamic-form',
+      schemaType: 'profile',
+      fields: [{ id: 'campo_1', type: 'text', label: 'Campo 1', required: false }]
+    })
+  } else if (tipo === 'dynamic-table') {
+    tabDestino.blocks.push({
+      id: newId,
+      type: 'dynamic-table',
+      title: 'Tabla Dinámica en Pestaña',
+      description: 'Listado de registros embebido',
+      tableName: 'propiedades',
+      availableColumns: [{ id: 'id', label: 'ID', visible: true }]
+    })
+  } else if (tipo === 'stat-cards') {
+    tabDestino.blocks.push({
+      id: newId,
+      type: 'stat-cards',
+      title: 'Indicadores en Pestaña',
+      description: 'KPIs embebidos',
+      stats: [{ label: 'Métrica 1', value: '0', change: '+0%', icon: 'i-heroicons-chart-bar' }]
+    })
+  } else if (tipo === 'code-viewer') {
+    tabDestino.blocks.push({
+      id: newId,
+      type: 'code-viewer',
+      title: 'Visor de Código en Pestaña',
+      description: 'Visor embebido',
+      code: '// Tu código aquí'
+    })
+  }
+
+}
+
+function quitarBloqueDePestana(blockIndex: number) {
+  const formBlock = obtenerBloqueTabs()
+  const tabDestino = formBlock?.tabs?.find((t: any) => t.id === valorSelect(tabSeleccionadaId.value))
+  if (!tabDestino?.blocks) return
+  tabDestino.blocks.splice(blockIndex, 1)
+}
+
+function agregarCampoABloquePestana(tabIndex: number, blockIndex: number) {
+  const formBlock = obtenerBloqueTabs()
+  const tab = formBlock?.tabs?.[tabIndex]
+  const bloque = tab?.blocks?.[blockIndex]
+  if (!bloque) return
+  if (bloque.type === 'form-fields') {
+    if (!Array.isArray(bloque.fields)) bloque.fields = []
+    bloque.fields.push({ id: `campo_${Date.now()}`, type: 'text', label: 'Nuevo Campo', required: false })
+  }
+}
+
+function quitarCampoDeBloquePestana(tabIndex: number, blockIndex: number, fieldIndex: number) {
+  const formBlock = obtenerBloqueTabs()
+  const bloque = formBlock?.tabs?.[tabIndex]?.blocks?.[blockIndex]
+  if (bloque?.fields) {
+    bloque.fields.splice(fieldIndex, 1)
+  }
+}
+
+function agregarColumnaABloquePestana(tabIndex: number, blockIndex: number) {
+  const formBlock = obtenerBloqueTabs()
+  const bloque = formBlock?.tabs?.[tabIndex]?.blocks?.[blockIndex]
+  if (!bloque) return
+  if (bloque.type === 'dynamic-table') {
+    if (!Array.isArray(bloque.availableColumns)) bloque.availableColumns = []
+    bloque.availableColumns.push({ id: `col_${Date.now()}`, label: 'Nueva Columna', visible: true })
+  }
+}
+
+function quitarColumnaDeBloquePestana(tabIndex: number, blockIndex: number, colIndex: number) {
+  const formBlock = obtenerBloqueTabs()
+  const bloque = formBlock?.tabs?.[tabIndex]?.blocks?.[blockIndex]
+  if (bloque?.availableColumns) {
+    bloque.availableColumns.splice(colIndex, 1)
+  }
 }
 </script>
 
@@ -561,56 +708,196 @@ function agregarCampoAPestaña() {
                 </div>
 
                 <div
-                  v-if="obtenerBloqueTabs()?.tabs?.length"
+                  v-if="bloqueTabs?.tabs?.length"
                   class="p-4 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl space-y-4"
                 >
-                  <p class="text-xs font-medium text-gray-400 font-mono">2. Insertar Inputs en Pestaña Activa</p>
+                  <p class="text-xs font-medium text-gray-400 font-mono">2. Insertar Bloques en Pestaña Activa</p>
 
                   <UFormField label="Pestaña de Destino">
-                    <!-- 👑 CAMBIO MAESTRO: Conectamos v-model al tabSeleccionadaId (String ID) -->
                     <USelect
                       v-model="tabSeleccionadaId"
                       placeholder="Selecciona una pestaña..."
                       class="w-full"
-                      :items="obtenerBloqueTabs().tabs.map(t => ({ value: t.id, label: `${t.label} (${t.fields?.length || 0} campos)` }))"
+                      value-key="value"
+                      :items="opcionesPestañas"
                     />
                   </UFormField>
 
-                  <!-- Inputs inferiores desbloqueados e inmunes a nulos -->
-                  <div class="grid grid-cols-1 md:grid-cols-3 gap-3 pt-1">
-
-                    <UFormField label="ID en BD (ej: calle)">
-                      <UInput v-model="nuevoCampo.id" placeholder="ID (ej: calle)" size="sm" />
-                    </UFormField>
-
-                    <UFormField label="Etiqueta visual">
-                      <UInput v-model="nuevoCampo.label" placeholder="Etiqueta" size="sm" />
-                    </UFormField>
-
-                    <UFormField label="Tipo de Control">
-                      <!-- Usamos el USelect oficial para evitar que el navegador lo dibuje opaco -->
-                      <USelect
-                        v-model="nuevoCampo.type"
-                        :items="[
-                          { value: 'text', label: 'Texto' },
-                          { value: 'number', label: 'Número' },
-                          { value: 'checkbox', label: 'Booleano' }
-                        ]"
-                        size="sm"
-                        class="w-full"
-                      />
-                    </UFormField>
-                  </div>
+                  <UFormField label="Tipo de Bloque a Inyectar">
+                    <USelect
+                      v-model="tipoBloquePestana"
+                      :items="tiposBloquePestana"
+                      value-key="value"
+                      size="sm"
+                      class="w-full"
+                    />
+                  </UFormField>
 
                   <UButton
-                    label="Inyectar Campo a Pestaña"
+                    label="Inyectar Bloque a Pestaña"
                     color="success"
-                    variant="subtle"
+                    variant="soft"
                     block
                     size="sm"
                     icon="i-lucide-arrow-right"
-                    @click="agregarCampoAPestaña"
+                    @click="agregarBloqueAPestana"
                   />
+
+                  <div class="space-y-2 pt-2 border-t border-gray-100 dark:border-gray-800">
+                    <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                      Bloques en «{{ tabActiva?.label || 'pestaña' }}»: {{ tabActiva?.blocks?.length || 0 }}
+                    </p>
+                    <div
+                      v-if="!(tabActiva?.blocks || []).length"
+                      class="text-xs italic text-gray-400"
+                    >
+                      Esta pestaña todavía no tiene bloques.
+                    </div>
+                    <div
+                      v-for="(bloque, bIdx) in (tabActiva?.blocks || [])"
+                      :key="`${bloque.id}-${bIdx}`"
+                      class="rounded-lg border border-gray-200 dark:border-gray-800 p-2 bg-white dark:bg-gray-950 space-y-2"
+                    >
+                      <div class="flex justify-between items-center">
+                        <span class="text-xs font-semibold flex items-center gap-2 text-gray-700 dark:text-gray-300">
+                          <UIcon
+                            :name="
+                              bloque.type === 'form-fields' ? 'i-heroicons-pencil-square' :
+                              bloque.type === 'dynamic-table' ? 'i-heroicons-circle-stack' :
+                              bloque.type === 'stat-cards' ? 'i-heroicons-chart-bar' :
+                              bloque.type === 'code-viewer' ? 'i-heroicons-code-bracket' :
+                              'i-lucide-folder'
+                            "
+                          />
+                          {{ bloque.title || bloque.type }}
+                          <span class="text-gray-400 font-normal text-[10px]">({{ bloque.type }})</span>
+                        </span>
+                        <UButton
+                          icon="i-heroicons-x-mark"
+                          color="error"
+                          variant="ghost"
+                          size="xs"
+                          @click="quitarBloqueDePestana(bIdx)"
+                        />
+                      </div>
+
+                      <div v-if="bloque.type === 'form-fields'" class="space-y-2 pl-3 border-l-2 border-primary-200">
+                        <div class="flex justify-between items-center">
+                          <span class="text-[10px] font-semibold text-gray-500">Campos del formulario</span>
+                          <UButton
+                            icon="i-heroicons-plus"
+                            size="xs"
+                            variant="subtle"
+                            label="Añadir"
+                            @click="() => {
+                              if (!bloque.fields) bloque.fields = []
+                              bloque.fields.push({ id: `campo_${Date.now()}`, type: 'text', label: 'Nuevo Campo', required: false })
+                            }"
+                          />
+                        </div>
+                        <div
+                          v-for="(field, fIdx) in (bloque.fields || [])"
+                          :key="fIdx"
+                          class="flex gap-2 items-center"
+                        >
+                          <UInput v-model="field.id" placeholder="ID" size="sm" class="w-1/3" />
+                          <UInput v-model="field.label" placeholder="Etiqueta" size="sm" class="w-1/3" />
+                          <USelect
+                            v-model="field.type"
+                            :items="tiposCampo"
+                            value-key="value"
+                            size="sm"
+                            class="w-1/4"
+                          />
+                          <UButton
+                            icon="i-heroicons-x-mark"
+                            color="error"
+                            variant="ghost"
+                            size="xs"
+                            @click="bloque.fields.splice(fIdx, 1)"
+                          />
+                        </div>
+                      </div>
+
+                      <div v-else-if="bloque.type === 'dynamic-table'" class="space-y-2 pl-3 border-l-2 border-primary-200">
+                        <UFormField label="Tabla BD">
+                          <UInput v-model="bloque.tableName" size="sm" />
+                        </UFormField>
+                        <div class="flex justify-between items-center">
+                          <span class="text-[10px] font-semibold text-gray-500">Columnas</span>
+                          <UButton
+                            icon="i-heroicons-plus"
+                            size="xs"
+                            variant="subtle"
+                            label="Añadir Columna"
+                            @click="() => {
+                              if (!bloque.availableColumns) bloque.availableColumns = []
+                              bloque.availableColumns.push({ id: `col_${Date.now()}`, label: 'Columna', visible: true })
+                            }"
+                          />
+                        </div>
+                        <div
+                          v-for="(col, cIdx) in (bloque.availableColumns || [])"
+                          :key="cIdx"
+                          class="flex gap-2 items-center"
+                        >
+                          <UInput v-model="col.id" placeholder="ID col" size="sm" class="w-1/3" />
+                          <UInput v-model="col.label" placeholder="Etiqueta" size="sm" class="w-1/3" />
+                          <UCheckbox v-model="col.visible" label="Vis" />
+                          <UButton
+                            icon="i-heroicons-x-mark"
+                            color="error"
+                            variant="ghost"
+                            size="xs"
+                            @click="bloque.availableColumns.splice(cIdx, 1)"
+                          />
+                        </div>
+                      </div>
+
+                      <div v-else-if="bloque.type === 'stat-cards'" class="space-y-2 pl-3 border-l-2 border-primary-200">
+                        <div class="flex justify-between items-center">
+                          <span class="text-[10px] font-semibold text-gray-500">Métricas</span>
+                          <UButton
+                            icon="i-heroicons-plus"
+                            size="xs"
+                            variant="subtle"
+                            label="Añadir"
+                            @click="() => {
+                              if (!bloque.stats) bloque.stats = []
+                              bloque.stats.push({ label: 'Métrica', value: '0', change: '+0%', icon: 'i-heroicons-chart-bar' })
+                            }"
+                          />
+                        </div>
+                        <div
+                          v-for="(stat, sIdx) in (bloque.stats || [])"
+                          :key="sIdx"
+                          class="flex gap-2 items-center"
+                        >
+                          <UInput v-model="stat.label" placeholder="Etiqueta" size="sm" class="w-1/3" />
+                          <UInput v-model="stat.value" placeholder="Valor" size="sm" class="w-1/3" />
+                          <UInput v-model="stat.change" placeholder="Cambio" size="sm" class="w-1/4" />
+                          <UButton
+                            icon="i-heroicons-x-mark"
+                            color="error"
+                            variant="ghost"
+                            size="xs"
+                            @click="bloque.stats.splice(sIdx, 1)"
+                          />
+                        </div>
+                      </div>
+
+                      <div v-else-if="bloque.type === 'code-viewer'" class="space-y-2 pl-3 border-l-2 border-primary-200">
+                        <UFormField label="Código a mostrar">
+                          <UTextarea
+                            v-model="bloque.code"
+                            :rows="4"
+                            size="sm"
+                            class="w-full font-mono"
+                          />
+                        </UFormField>
+                      </div>
+                    </div>
+                  </div>
                 </div>
               </div>
               <!-- Mensaje si el array de bloques está vacío -->
@@ -633,6 +920,7 @@ function agregarCampoAPestaña() {
                     <UIcon
                       :name="
                         block.type === 'form-fields' ? 'i-heroicons-pencil-square' :
+                        block.type === 'form-fields-tabs' ? 'i-lucide-layers' :
                         block.type === 'sap-tabs' ? 'i-heroicons-table-cells' :
                         block.type === 'stat-cards' ? 'i-heroicons-chart-bar' :
                         block.type === 'sap-logs' ? 'i-heroicons-clock' :
@@ -640,9 +928,9 @@ function agregarCampoAPestaña() {
                         'i-heroicons-circle-stack'
                       "
                     />
-                    <!-- Mapeo dinámico del título del bloque real -->
                     Bloque #{{ bIndex + 1 }}: {{
                       block.type === 'form-fields' ? 'Formulario' :
+                      block.type === 'form-fields-tabs' ? 'Formulario por Pestañas' :
                       block.type === 'sap-tabs' ? 'Gestión SAP' :
                       block.type === 'stat-cards' ? 'Métricas / KPIs' :
                       block.type === 'sap-logs' ? 'Historial de Auditoría' :
@@ -745,6 +1033,67 @@ function agregarCampoAPestaña() {
                         class="w-full"
                       />
                     </UFormField>
+                  </div>
+
+                  <div
+                    v-if="block.type === 'form-fields-tabs'"
+                    class="space-y-4 border-t border-gray-100 dark:border-gray-800 pt-3"
+                  >
+                    <div
+                      v-for="tab in (block.tabs || [])"
+                      :key="tab.id"
+                      class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-white dark:bg-gray-900 space-y-2"
+                    >
+                      <p class="text-xs font-semibold text-gray-700 dark:text-gray-300 flex items-center gap-2">
+                        <UIcon :name="tab.icon || 'i-lucide-folder'" />
+                        {{ tab.label }}
+                        <span class="font-normal text-gray-400">({{ tab.blocks?.length || 0 }} bloques)</span>
+                      </p>
+                      <div
+                        v-if="!(tab.blocks || []).length"
+                        class="text-xs italic text-gray-400"
+                      >
+                        Sin bloques en esta pestaña.
+                      </div>
+                      <div
+                        v-for="(bloque, bIdx) in (tab.blocks || [])"
+                        :key="bloque.id"
+                        class="rounded-lg border border-gray-100 dark:border-gray-800 p-2 bg-gray-50 dark:bg-gray-950 space-y-1"
+                      >
+                        <div class="flex justify-between items-center">
+                          <span class="text-[10px] font-semibold flex items-center gap-1 text-gray-600 dark:text-gray-400">
+                            <UIcon
+                              :name="
+                                bloque.type === 'form-fields' ? 'i-heroicons-pencil-square' :
+                                bloque.type === 'dynamic-table' ? 'i-heroicons-circle-stack' :
+                                bloque.type === 'stat-cards' ? 'i-heroicons-chart-bar' :
+                                bloque.type === 'code-viewer' ? 'i-heroicons-code-bracket' :
+                                'i-lucide-folder'
+                              "
+                            />
+                            {{ bloque.title || bloque.type }}
+                          </span>
+                        </div>
+                        <div
+                          v-if="bloque.type === 'form-fields' && (bloque.fields || []).length"
+                          class="text-[10px] text-gray-500 pl-2"
+                        >
+                          {{ bloque.fields.length }} campos del formulario
+                        </div>
+                        <div
+                          v-else-if="bloque.type === 'dynamic-table' && (bloque.availableColumns || []).length"
+                          class="text-[10px] text-gray-500 pl-2"
+                        >
+                          {{ bloque.availableColumns.length }} columnas
+                        </div>
+                        <div
+                          v-else-if="bloque.type === 'stat-cards' && (bloque.stats || []).length"
+                          class="text-[10px] text-gray-500 pl-2"
+                        >
+                          {{ bloque.stats.length }} métricas
+                        </div>
+                      </div>
+                    </div>
                   </div>
 
                   <!-- CONFIGURACIÓN ESPECÍFICA: FORMULARIO (CORREGIDA Y COMPLETA) -->
@@ -868,8 +1217,8 @@ function agregarCampoAPestaña() {
               Este JSON se guardará íntegro en la columna <code class="text-primary-500 font-mono">content</code> de PostgreSQL.
             </p>
           </div>
-        </div>
       </div>
     </div>
+  </div>
   </ClientOnly>
 </template>

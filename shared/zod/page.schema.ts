@@ -17,6 +17,7 @@ export const createPageSchema = z.object({
         id: z.string(),
         type: z.enum([
           'form-fields',
+          'form-fields-tabs',
           'sap-tabs',
           'stat-cards',  // ◄— NUEVO
           'sap-logs',    // ◄— NUEVO
@@ -37,6 +38,66 @@ export const createPageSchema = z.object({
             required: z.boolean().optional()
           })
         ).optional(),
+
+        tabs: z.array(
+          z.object({
+            id: z.string(),
+            label: z.string(),
+            icon: z.string().optional(),
+            blocks: z.array(
+              z.object({
+                id: z.string(),
+                type: z.enum([
+                  'form-fields',
+                  'form-fields-tabs',
+                  'sap-tabs',
+                  'stat-cards',
+                  'sap-logs',
+                  'code-viewer',
+                  'dynamic-table'
+                ]),
+                title: z.string(),
+                description: z.string().optional(),
+                formId: z.string().optional(),
+                schemaType: z.string().optional(),
+                fields: z.array(
+                  z.object({
+                    id: z.string(),
+                    type: z.string(),
+                    label: z.string(),
+                    required: z.boolean().optional()
+                  })
+                ).optional(),
+                tableName: z.string().optional().default('propiedades'),
+                availableColumns: z.array(
+                  z.object({
+                    id: z.string(),
+                    label: z.string(),
+                    visible: z.boolean().optional().default(true)
+                  })
+                ).optional().default([]),
+                stats: z.array(
+                  z.object({
+                    label: z.string(),
+                    value: z.string(),
+                    change: z.string().optional(),
+                    icon: z.string().optional()
+                  })
+                ).optional().default([]),
+                logs: z.array(
+                  z.object({
+                    admin: z.string(),
+                    action: z.string(),
+                    user: z.string().optional().default('Todos'),
+                    date: z.string()
+                  })
+                ).optional().default([]),
+                code: z.string().optional().default(''),
+                apiPut: z.string().optional().default('/api/db/save-form?table=propiedades')
+              })
+            ).optional().default([])
+          })
+        ).optional().default([]),
 
         // Propiedades opcionales si es Gestión SAP
         tableTitle: z.string().optional(),

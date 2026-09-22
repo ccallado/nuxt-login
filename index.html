@@ -1,0 +1,763 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>TaskFlow - Elegant To-Do List</title>
+  <!-- Google Fonts -->
+  <link rel="preconnect" href="https://fonts.googleapis.com">
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
+  <link href="https://fonts.googleapis.com/css2?family=Plus+Jakarta+Sans:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+  <!-- Lucide Icons -->
+  <script src="https://unpkg.com/lucide@latest"></script>
+  <style>
+    :root {
+      --bg-gradient-start: #f3f4f6;
+      --bg-gradient-end: #e5e7eb;
+      --card-bg: #ffffff;
+      --text-primary: #1f2937;
+      --text-secondary: #4b5563;
+      --text-muted: #9ca3af;
+      --accent: #6366f1;
+      --accent-hover: #4f46e5;
+      --accent-light: #e0e7ff;
+      --border-color: #f3f4f6;
+      --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.05), 0 8px 10px -6px rgba(0, 0, 0, 0.05);
+      --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.1), 0 10px 10px -5px rgba(0, 0, 0, 0.04);
+      --radius-lg: 16px;
+      --radius-md: 12px;
+      --radius-sm: 8px;
+      --danger: #ef4444;
+      --danger-hover: #dc2626;
+      --danger-light: #fee2e2;
+      --success: #10b981;
+      --transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1);
+    }
+
+    [data-theme="dark"] {
+      --bg-gradient-start: #0f172a;
+      --bg-gradient-end: #1e293b;
+      --card-bg: #1e293b;
+      --text-primary: #f8fafc;
+      --text-secondary: #cbd5e1;
+      --text-muted: #64748b;
+      --accent: #818cf8;
+      --accent-hover: #6366f1;
+      --accent-light: #312e81;
+      --border-color: #334155;
+      --shadow: 0 10px 25px -5px rgba(0, 0, 0, 0.3), 0 8px 10px -6px rgba(0, 0, 0, 0.3);
+      --shadow-lg: 0 20px 25px -5px rgba(0, 0, 0, 0.4), 0 10px 10px -5px rgba(0, 0, 0, 0.3);
+    }
+
+    * {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+      font-family: 'Plus Jakarta Sans', sans-serif;
+    }
+
+    body {
+      background: linear-gradient(135s, var(--bg-gradient-start), var(--bg-gradient-end));
+      color: var(--text-primary);
+      min-height: 100vh;
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 20px;
+      transition: background 0.3s ease;
+    }
+
+    .app-container {
+      width: 100%;
+      max-width: 540px;
+      background: var(--card-bg);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+      padding: 32px;
+      transition: var(--transition);
+      border: 1px solid var(--border-color);
+      position: relative;
+      overflow: hidden;
+    }
+
+    /* Header styling */
+    .header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 24px;
+    }
+
+    .logo-area {
+      display: flex;
+      align-items: center;
+      gap: 10px;
+    }
+
+    .logo-area .icon-box {
+      background: var(--accent-light);
+      color: var(--accent);
+      padding: 8px;
+      border-radius: var(--radius-sm);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .logo-area h1 {
+      font-size: 24px;
+      font-weight: 700;
+      letter-spacing: -0.5px;
+    }
+
+    .theme-toggle {
+      background: none;
+      border: 1px solid var(--border-color);
+      color: var(--text-secondary);
+      padding: 8px;
+      border-radius: 50%;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: var(--transition);
+    }
+
+    .theme-toggle:hover {
+      background: var(--border-color);
+      color: var(--text-primary);
+      transform: scale(1.05);
+    }
+
+    /* Add Task Form */
+    .input-form {
+      display: flex;
+      gap: 10px;
+      margin-bottom: 24px;
+    }
+
+    .input-wrapper {
+      position: relative;
+      flex: 1;
+    }
+
+    .input-wrapper input {
+      width: 100%;
+      padding: 14px 16px 14px 44px;
+      border-radius: var(--radius-md);
+      border: 2px solid var(--border-color);
+      background: var(--card-bg);
+      color: var(--text-primary);
+      font-size: 15px;
+      font-weight: 500;
+      outline: none;
+      transition: var(--transition);
+    }
+
+    .input-wrapper input:focus {
+      border-color: var(--accent);
+      box-shadow: 0 0 0 4px var(--accent-light);
+    }
+
+    .input-wrapper .input-icon {
+      position: absolute;
+      left: 14px;
+      top: 50%;
+      transform: translateY(-50%);
+      color: var(--text-muted);
+      pointer-events: none;
+      transition: var(--transition);
+    }
+
+    .input-wrapper input:focus + .input-icon {
+      color: var(--accent);
+    }
+
+    .btn-add {
+      background: var(--accent);
+      color: #ffffff;
+      border: none;
+      padding: 0 20px;
+      border-radius: var(--radius-md);
+      font-weight: 600;
+      font-size: 15px;
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      transition: var(--transition);
+      box-shadow: 0 4px 12px rgba(99, 102, 241, 0.2);
+    }
+
+    .btn-add:hover {
+      background: var(--accent-hover);
+      transform: translateY(-1px);
+      box-shadow: 0 6px 16px rgba(99, 102, 241, 0.3);
+    }
+
+    .btn-add:active {
+      transform: translateY(0);
+    }
+
+    /* Filter & Stats Container */
+    .filter-bar {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 20px;
+      padding-bottom: 16px;
+      border-bottom: 1px solid var(--border-color);
+    }
+
+    .filters {
+      display: flex;
+      gap: 6px;
+    }
+
+    .filter-btn {
+      background: none;
+      border: none;
+      padding: 6px 12px;
+      border-radius: var(--radius-sm);
+      color: var(--text-secondary);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+    }
+
+    .filter-btn:hover {
+      background: var(--border-color);
+      color: var(--text-primary);
+    }
+
+    .filter-btn.active {
+      background: var(--accent-light);
+      color: var(--accent);
+    }
+
+    .stats {
+      font-size: 13px;
+      font-weight: 500;
+      color: var(--text-muted);
+    }
+
+    /* Task List Container */
+    .task-list {
+      list-style-type: none;
+      display: flex;
+      flex-direction: column;
+      gap: 12px;
+      max-height: 380px;
+      overflow-y: auto;
+      padding-right: 4px;
+    }
+
+    /* Custom Scrollbar */
+    .task-list::-webkit-scrollbar {
+      width: 6px;
+    }
+    .task-list::-webkit-scrollbar-track {
+      background: transparent;
+    }
+    .task-list::-webkit-scrollbar-thumb {
+      background: var(--border-color);
+      border-radius: 10px;
+    }
+    .task-list::-webkit-scrollbar-thumb:hover {
+      background: var(--text-muted);
+    }
+
+    /* Task Item styling */
+    .task-item {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding: 14px 16px;
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-md);
+      box-shadow: var(--shadow);
+      transition: var(--transition);
+      animation: slideIn 0.25s ease forwards;
+    }
+
+    .task-item:hover {
+      transform: translateY(-2px);
+      box-shadow: 0 4px 12px -2px rgba(0, 0, 0, 0.05);
+      border-color: var(--text-muted);
+    }
+
+    .task-content {
+      display: flex;
+      align-items: center;
+      gap: 12px;
+      flex: 1;
+      cursor: pointer;
+    }
+
+    /* Styled Checkbox */
+    .checkbox-container {
+      position: relative;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      width: 22px;
+      height: 22px;
+      border: 2px solid var(--text-muted);
+      border-radius: 6px;
+      transition: var(--transition);
+    }
+
+    .task-item.completed .checkbox-container {
+      background: var(--success);
+      border-color: var(--success);
+    }
+
+    .checkbox-container svg {
+      width: 14px;
+      height: 14px;
+      stroke: white;
+      stroke-width: 3;
+      fill: none;
+      opacity: 0;
+      transform: scale(0.5);
+      transition: var(--transition);
+    }
+
+    .task-item.completed .checkbox-container svg {
+      opacity: 1;
+      transform: scale(1);
+    }
+
+    .task-text {
+      font-size: 15px;
+      font-weight: 500;
+      color: var(--text-primary);
+      transition: var(--transition);
+      user-select: none;
+      word-break: break-word;
+      line-height: 1.4;
+    }
+
+    .task-item.completed .task-text {
+      color: var(--text-muted);
+      text-decoration: line-through;
+    }
+
+    /* Actions */
+    .task-actions {
+      display: flex;
+      gap: 4px;
+    }
+
+    .btn-delete {
+      background: none;
+      border: none;
+      color: var(--text-muted);
+      padding: 6px;
+      border-radius: var(--radius-sm);
+      cursor: pointer;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      transition: var(--transition);
+    }
+
+    .btn-delete:hover {
+      background: var(--danger-light);
+      color: var(--danger);
+    }
+
+    /* Empty State */
+    .empty-state {
+      display: flex;
+      flex-direction: column;
+      align-items: center;
+      justify-content: center;
+      padding: 40px 0;
+      color: var(--text-muted);
+      text-align: center;
+    }
+
+    .empty-state-icon {
+      background: var(--border-color);
+      padding: 16px;
+      border-radius: 50%;
+      margin-bottom: 16px;
+      color: var(--text-muted);
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
+
+    .empty-state h3 {
+      font-size: 16px;
+      font-weight: 600;
+      margin-bottom: 4px;
+      color: var(--text-secondary);
+    }
+
+    .empty-state p {
+      font-size: 13px;
+    }
+
+    /* Footer / Clear Panel */
+    .footer-actions {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-top: 20px;
+      padding-top: 16px;
+      border-top: 1px solid var(--border-color);
+    }
+
+    .btn-clear {
+      background: none;
+      border: 1px solid var(--border-color);
+      color: var(--text-secondary);
+      padding: 8px 14px;
+      border-radius: var(--radius-sm);
+      font-size: 13px;
+      font-weight: 600;
+      cursor: pointer;
+      transition: var(--transition);
+    }
+
+    .btn-clear:hover {
+      background: var(--danger-light);
+      border-color: transparent;
+      color: var(--danger);
+    }
+
+    /* Keyframes */
+    @keyframes slideIn {
+      from {
+        opacity: 0;
+        transform: translateY(12px);
+      }
+      to {
+        opacity: 1;
+        transform: translateY(0);
+      }
+    }
+
+    @keyframes fadeOut {
+      from {
+        opacity: 1;
+        transform: scale(1);
+      }
+      to {
+        opacity: 0;
+        transform: scale(0.9);
+      }
+    }
+
+    .fade-out {
+      animation: fadeOut 0.2s ease forwards !important;
+    }
+
+    /* Credit footer */
+    .credits {
+      margin-top: 24px;
+      font-size: 12px;
+      color: var(--text-muted);
+      text-align: center;
+      font-weight: 500;
+    }
+  </style>
+</head>
+<body>
+
+  <div class="app-container">
+    <!-- Header -->
+    <div class="header">
+      <div class="logo-area">
+        <div class="icon-box">
+          <i data-lucide="check-square" style="width: 20px; height: 20px;"></i>
+        </div>
+        <h1>TaskFlow</h1>
+      </div>
+      <button class="theme-toggle" id="theme-toggle" title="Toggle Theme">
+        <i data-lucide="moon" id="theme-icon" style="width: 18px; height: 18px;"></i>
+      </button>
+    </div>
+
+    <!-- Input Form -->
+    <form class="input-form" id="todo-form">
+      <div class="input-wrapper">
+        <input type="text" id="todo-input" placeholder="What needs to be done?" autocomplete="off" maxlength="150" required>
+        <i data-lucide="plus-circle" class="input-icon" style="width: 18px; height: 18px;"></i>
+      </div>
+      <button type="submit" class="btn-add">
+        Add <i data-lucide="plus" style="width: 16px; height: 16px;"></i>
+      </button>
+    </form>
+
+    <!-- Filters & Counter Bar -->
+    <div class="filter-bar">
+      <div class="filters">
+        <button class="filter-btn active" data-filter="all">All</button>
+        <button class="filter-btn" data-filter="pending">Pending</button>
+        <button class="filter-btn" data-filter="completed">Completed</button>
+      </div>
+      <div class="stats" id="task-stats">0 tasks left</div>
+    </div>
+
+    <!-- Task List -->
+    <ul class="task-list" id="task-list">
+      <!-- To-Do items will be generated here by Javascript -->
+    </ul>
+
+    <!-- Empty State (Hidden when items exist) -->
+    <div class="empty-state" id="empty-state" style="display: none;">
+      <div class="empty-state-icon">
+        <i data-lucide="clipboard-list" style="width: 28px; height: 28px;"></i>
+      </div>
+      <h3>No tasks to show</h3>
+      <p id="empty-state-text">Your list is clear. Add some tasks to get started!</p>
+    </div>
+
+    <!-- Footer Actions -->
+    <div class="footer-actions" id="footer-actions">
+      <button class="btn-clear" id="clear-completed">Clear Completed</button>
+      <button class="btn-clear" id="clear-all">Clear All</button>
+    </div>
+  </div>
+
+  <div class="credits">
+    Crafted with passion • TaskFlow App
+  </div>
+
+  <script>
+    // Theme Management
+    const themeToggleBtn = document.getElementById('theme-toggle');
+    const themeIcon = document.getElementById('theme-icon');
+    
+    // Check saved theme or system preference
+    const savedTheme = localStorage.getItem('theme');
+    const systemPrefersDark = window.matchMedia('(prefers-color-scheme: dark)').matches;
+    
+    if (savedTheme === 'dark' || (!savedTheme && systemPrefersDark)) {
+      document.documentElement.setAttribute('data-theme', 'dark');
+      themeIcon.setAttribute('data-lucide', 'sun');
+    } else {
+      document.documentElement.setAttribute('data-theme', 'light');
+      themeIcon.setAttribute('data-lucide', 'moon');
+    }
+
+    themeToggleBtn.addEventListener('click', () => {
+      const currentTheme = document.documentElement.getAttribute('data-theme');
+      let newTheme = 'light';
+      
+      if (currentTheme === 'light') {
+        newTheme = 'dark';
+        document.documentElement.setAttribute('data-theme', 'dark');
+        themeIcon.setAttribute('data-lucide', 'sun');
+      } else {
+        document.documentElement.setAttribute('data-theme', 'light');
+        themeIcon.setAttribute('data-lucide', 'moon');
+      }
+      
+      localStorage.setItem('theme', newTheme);
+      // Re-render icons
+      lucide.createIcons();
+    });
+
+    // To-Do App Management State
+    let todos = [];
+    let currentFilter = 'all';
+
+    // Elements
+    const todoForm = document.getElementById('todo-form');
+    const todoInput = document.getElementById('todo-input');
+    const taskList = document.getElementById('task-list');
+    const emptyState = document.getElementById('empty-state');
+    const emptyStateText = document.getElementById('empty-state-text');
+    const taskStats = document.getElementById('task-stats');
+    const clearCompletedBtn = document.getElementById('clear-completed');
+    const clearAllBtn = document.getElementById('clear-all');
+    const filterButtons = document.querySelectorAll('.filter-btn');
+    const footerActions = document.getElementById('footer-actions');
+
+    // Load from LocalStorage
+    function loadTodos() {
+      const stored = localStorage.getItem('todos');
+      if (stored) {
+        try {
+          todos = JSON.parse(stored);
+        } catch (e) {
+          todos = [];
+        }
+      }
+      render();
+    }
+
+    // Save to LocalStorage
+    function saveTodos() {
+      localStorage.setItem('todos', JSON.stringify(todos));
+    }
+
+    // Add Task
+    todoForm.addEventListener('submit', (e) => {
+      e.preventDefault();
+      const text = todoInput.value.trim();
+      if (!text) return;
+
+      const newTodo = {
+        id: Date.now().toString(),
+        text: text,
+        completed: false
+      };
+
+      todos.push(newTodo);
+      saveTodos();
+      todoInput.value = '';
+      render();
+      
+      // Auto-focus the input again for rapid adding
+      todoInput.focus();
+    });
+
+    // Toggle Task Completed
+    function toggleTodo(id) {
+      todos = todos.map(todo => {
+        if (todo.id === id) {
+          return { ...todo, completed: !todo.completed };
+        }
+        return todo;
+      });
+      saveTodos();
+      render();
+    }
+
+    // Delete Task with Smooth Animation
+    function deleteTodo(id, element) {
+      element.classList.add('fade-out');
+      element.addEventListener('animationend', () => {
+        todos = todos.filter(todo => todo.id !== id);
+        saveTodos();
+        render();
+      });
+    }
+
+    // Render Function
+    function render() {
+      // Filter list
+      let filteredTodos = todos;
+      if (currentFilter === 'pending') {
+        filteredTodos = todos.filter(todo => !todo.completed);
+      } else if (currentFilter === 'completed') {
+        filteredTodos = todos.filter(todo => todo.completed);
+      }
+
+      // Empty states management
+      if (filteredTodos.length === 0) {
+        taskList.style.display = 'none';
+        emptyState.style.display = 'flex';
+        if (currentFilter === 'completed') {
+          emptyStateText.textContent = "You haven't completed any tasks yet.";
+        } else if (currentFilter === 'pending') {
+          emptyStateText.textContent = "Hooray! No pending tasks remaining.";
+        } else {
+          emptyStateText.textContent = "Your list is clear. Add some tasks to get started!";
+        }
+      } else {
+        taskList.style.display = 'flex';
+        emptyState.style.display = 'none';
+      }
+
+      // Update List HTML
+      taskList.innerHTML = '';
+      filteredTodos.forEach(todo => {
+        const li = document.createElement('li');
+        li.className = `task-item ${todo.completed ? 'completed' : ''}`;
+        li.setAttribute('data-id', todo.id);
+
+        // Task contents (Checkbox & Text)
+        const contentDiv = document.createElement('div');
+        contentDiv.className = 'task-content';
+        contentDiv.addEventListener('click', () => toggleTodo(todo.id));
+
+        const checkbox = document.createElement('div');
+        checkbox.className = 'checkbox-container';
+        checkbox.innerHTML = `<svg viewBox="0 0 24 24"><polyline points="20 6 9 17 4 12"></polyline></svg>`;
+
+        const textSpan = document.createElement('span');
+        textSpan.className = 'task-text';
+        textSpan.textContent = todo.text;
+
+        contentDiv.appendChild(checkbox);
+        contentDiv.appendChild(textSpan);
+
+        // Actions (Delete button)
+        const actionsDiv = document.createElement('div');
+        actionsDiv.className = 'task-actions';
+
+        const deleteBtn = document.createElement('button');
+        deleteBtn.className = 'btn-delete';
+        deleteBtn.title = 'Delete Task';
+        deleteBtn.innerHTML = `<i data-lucide="trash-2" style="width: 16px; height: 16px;"></i>`;
+        deleteBtn.addEventListener('click', (e) => {
+          e.stopPropagation();
+          deleteTodo(todo.id, li);
+        });
+
+        actionsDiv.appendChild(deleteBtn);
+
+        li.appendChild(contentDiv);
+        li.appendChild(actionsDiv);
+        taskList.appendChild(li);
+      });
+
+      // Update Stats
+      const pendingCount = todos.filter(t => !t.completed).length;
+      taskStats.textContent = `${pendingCount} task${pendingCount !== 1 ? 's' : ''} left`;
+
+      // Hide / Show actions footer based on total todos
+      if (todos.length === 0) {
+        footerActions.style.display = 'none';
+      } else {
+        footerActions.style.display = 'flex';
+      }
+
+      // Re-initialize Lucide Icons
+      if (window.lucide) {
+        lucide.createIcons();
+      }
+    }
+
+    // Filter Navigation
+    filterButtons.forEach(btn => {
+      btn.addEventListener('click', (e) => {
+        filterButtons.forEach(b => b.classList.remove('active'));
+        e.target.classList.add('active');
+        currentFilter = e.target.getAttribute('data-filter');
+        render();
+      });
+    });
+
+    // Clear Actions
+    clearCompletedBtn.addEventListener('click', () => {
+      todos = todos.filter(todo => !todo.completed);
+      saveTodos();
+      render();
+    });
+
+    clearAllBtn.addEventListener('click', () => {
+      if (confirm('Are you sure you want to delete all tasks?')) {
+        todos = [];
+        saveTodos();
+        render();
+      }
+    });
+
+    // Initial Load & Render Lucide Icons
+    loadTodos();
+    if (window.lucide) {
+      lucide.createIcons();
+    }
+  </script>
+</body>
+</html>

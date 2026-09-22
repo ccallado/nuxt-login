@@ -64,8 +64,9 @@ watch(pageData, async (newPage) => {
     }
   }
 
-  // 2. Iteración y configuración de cada bloque inyectado
-  for (const block of newPage.content.blocks) {
+  // Función auxiliar: procesa un único bloque (raíz o anidado dentro de una pestaña)
+  // aplicando la misma lógica de inicialización de formularios y descarga de tablas físicas.
+  async function procesarBloque(block: any) {
     // A. Inicializar v-models de formularios dinámicos
     if (block.type === 'form-fields' && block.fields) {
       for (const field of block.fields) {
@@ -86,7 +87,7 @@ watch(pageData, async (newPage) => {
           tableUserFields[block.id] = res.userFields || []
         }
       } catch (err) {
-        console.warn(`No se pudo leer la tabla física '${block.tableName}', usando datos de respaldo.`);
+        console.warn(`No se pudo leer la tabla física '${block.tableName}', usando datos de respaldo.`)
         dataRows[block.id] = [
           { id: '1', calle: 'pepeillo', numero: '1', escalera: 'NULL', planta: '1', letra: 'A', descripcion: 'Es el piso del vecino', propietarioId: 28 }
         ]
@@ -99,6 +100,33 @@ watch(pageData, async (newPage) => {
         selectedColumnsMap[block.id] = block.availableColumns
           .filter((c: any) => c.visible !== false)
           .map((c: any) => String(c.id))
+      }
+    }
+  }
+
+  // 2. Iteración y configuración de cada bloque inyectado
+  for (const block of newPage.content.blocks) {
+    await procesarBloque(block)
+
+    // A2/B2/C2. Formularios por pestañas (form-fields-tabs): también hay que inicializar
+    // los campos y descargar las tablas físicas de los bloques ANIDADOS dentro de cada pestaña
+    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+      for (const tab of block.tabs) {
+        if (Array.isArray(tab.fields)) {
+          for (const field of tab.fields) {
+            if (profileState[field.id] === undefined) {
+              profileState[field.id] = null
+            }
+          }
+        }
+
+        // ◄— CORRECCIÓN: recorremos también los bloques anidados de la pestaña
+        // (ej: dynamic-table insertado en una segunda pestaña) para que descarguen sus datos
+        if (Array.isArray(tab.blocks)) {
+          for (const nestedBlock of tab.blocks) {
+            await procesarBloque(nestedBlock)
+          }
+        }
       }
     }
   }
@@ -185,21 +213,36 @@ async function onSubmit(event: FormSubmitEvent<any>, apiPutUrl: string) {
     })
 
     // Refrescamos la tabla dinámica automáticamente (Se queda igual...)
+    async function refrescarTablaDinamica(block: any) {
+      if (block.type === 'dynamic-table' && block.tableName) {
+        const res = await $fetch<any>(`/api/db/query?table=${block.tableName}`)
+        console.log('FILAS:', res.rows)
+        if (res) {
+          dataRows[block.id] = res.rows || []
+
+          // ◄— SOLUCIÓN: Re-inyectamos el mapa de IDs seleccionados para disparar
+          // el repintado inmediato de las celdas en el motor de Vue 3
+          const currentSelected = selectedColumnsMap[block.id] || []
+          selectedColumnsMap[block.id] = []
+          nextTick(() => {
+            selectedColumnsMap[block.id] = currentSelected
+          })
+        }
+      }
+    }
+
     if (pageData.value?.content?.blocks) {
       for (const block of pageData.value.content.blocks) {
-        if (block.type === 'dynamic-table' && block.tableName) {
-          const res = await $fetch<any>(`/api/db/query?table=${block.tableName}`)
-          console.log('FILAS:', res.rows)
-          if (res) {
-            dataRows[block.id] = res.rows || []
+        await refrescarTablaDinamica(block)
 
-            // ◄— SOLUCIÓN: Re-inyectamos el mapa de IDs seleccionados para disparar
-            // el repintado inmediato de las celdas en el motor de Vue 3
-            const currentSelected = selectedColumnsMap[block.id] || []
-            selectedColumnsMap[block.id] = []
-            nextTick(() => {
-              selectedColumnsMap[block.id] = currentSelected
-            })
+        // ◄— CORRECCIÓN: también refrescamos las tablas dinámicas anidadas dentro de las pestañas
+        if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+          for (const tab of block.tabs) {
+            if (Array.isArray(tab.blocks)) {
+              for (const nestedBlock of tab.blocks) {
+                await refrescarTablaDinamica(nestedBlock)
+              }
+            }
           }
         }
       }
@@ -216,7 +259,7 @@ function cargarRegistroEnFormulario(row: any) {
   if (!row) return
 
   // 1. Limpiamos el formulario anterior por seguridad
-  Object.keys(profileState).forEach(key => { profileState[key] = null })
+  Object.keys(profileState).forEach((key) => { profileState[key] = null })
 
   // 2. Volcamos las columnas fijas normales (id, calle, numero, etc.)
   Object.keys(row).forEach(key => {
@@ -667,30 +710,101 @@ function agregarCampoAPestaña() {
                 :ui="{ list: 'bg-gray-100 dark:bg-gray-800 p-1 rounded-lg' }"
               >
                 <!-- Slot nativo para renderizar el contenido específico de la pestaña seleccionada -->
-                <template #item="{ item }">
-                  <div class="mt-6 grid grid-cols-1 md:grid-cols-2 gap-4 animate-fade-in">
-                    <!-- Iteramos únicamente los campos pertenecientes a esta pestaña activa -->
+                <template #content="{ item }">
+                  <div class="mt-6 space-y-4 animate-fade-in">
+                    <!-- Iteramos únicamente los bloques pertenecientes a esta pestaña activa -->
                     <div
-                      v-for="field in item.fields"
-                      :key="field.id"
-                      class="w-full"
+                      v-for="block in item.blocks"
+                      :key="block.id"
+                      class="w-full mb-4"
                     >
-                      <UFormField :label="field.label">
-                        <!-- Input de tipo Texto estándar -->
-                        <UInput
-                          v-if="field.type === 'text' || field.type === 'number'"
-                          v-model="profileState[field.id]"
-                          :type="field.type"
-                          placeholder="Escribe aquí..."
-                        />
 
-                        <!-- Input de tipo Checkbox -->
-                        <UCheckbox
-                          v-else-if="field.type === 'checkbox'"
-                          v-model="profileState[field.id]"
-                          :label="field.label"
-                        />
-                      </UFormField>
+                      <!-- Formulario de campos dinámicos -->
+                      <div v-if="block.type === 'form-fields'" class="space-y-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
+                        <div
+                          v-for="field in block.fields || []"
+                          :key="field.id"
+                          :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
+                          class="w-full"
+                        >
+                          <UFormField :label="field.label">
+                            <UInput
+                              v-if="field.type === 'text' || field.type === 'number'"
+                              v-model="profileState[field.id]"
+                              :type="field.type"
+                              placeholder="Escribe aquí..."
+                              class="w-full"
+                            />
+                            <!-- Input de tipo Checkbox -->
+                            <UCheckbox
+                              v-else-if="field.type === 'checkbox'"
+                              v-model="profileState[field.id]"
+                              :label="field.label"
+                            />
+                            <!-- Input de tipo Textarea -->
+                            <UTextarea
+                              v-else-if="field.type === 'textarea'"
+                              v-model="profileState[field.id]"
+                              :rows="3"
+                              class="w-full"
+                            />
+                          </UFormField>
+                        </div>
+                      </div>
+
+                      <!-- Tabla dinámica -->
+                      <div v-else-if="block.type === 'dynamic-table'" class="space-y-2">
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || block.tableName || 'Tabla' }}</p>
+                        <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-800">
+                          <table class="w-full text-sm text-left">
+                            <thead class="bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-gray-300">
+                              <tr>
+                                <th v-for="col in getVisibleColumns(block)" :key="col.id" class="px-3 py-2">{{ col.label }}</th>
+                              </tr>
+                            </thead>
+                            <tbody>
+                              <tr v-for="(row, rowIdx) in (dataRows[block.id] || [])" :key="rowIdx" class="border-t border-gray-100 dark:border-gray-800">
+                                <td v-for="col in getVisibleColumns(block)" :key="col.id" class="px-3 py-2 font-mono text-xs whitespace-nowrap">
+                                  {{ row[col.key] ?? row.datosDinamicos?.[col.key] ?? row.datos_dinamicos?.[col.key] ?? '-' }}
+                                </td>
+                              </tr>
+                              <tr v-if="!(dataRows[block.id] || []).length">
+                                <td :colspan="getVisibleColumns(block).length || 1" class="px-3 py-8 text-center text-sm text-gray-400 italic">
+                                  No se encontraron registros en la tabla física de PostgreSQL.
+                                </td>
+                              </tr>
+                            </tbody>
+                          </table>
+                        </div>
+                      </div>
+
+                      <!-- Métricas / Stat cards -->
+                      <div v-else-if="block.type === 'stat-cards'" class="space-y-2">
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Métricas' }}</p>
+                        <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
+                          <div v-for="(stat, sIdx) in (block.stats || [])" :key="sIdx" class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-white dark:bg-gray-900">
+                            <p class="text-[10px] uppercase text-gray-500">{{ stat.label }}</p>
+                            <p class="text-lg font-bold text-gray-900 dark:text-white">{{ stat.value }}</p>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Auditoría / logs -->
+                      <div v-else-if="block.type === 'sap-logs'" class="space-y-2">
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Logs' }}</p>
+                        <div class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-50 dark:bg-gray-900 max-h-60 overflow-y-auto">
+                          <div v-for="(log, lIdx) in (block.logs || [])?.slice(0, 100) || []" :key="lIdx" class="text-xs text-gray-600 dark:text-gray-400 py-1 border-b border-gray-100 dark:border-gray-800 last:border-0">
+                            <span class="font-mono text-primary-500">[{{ log.timestamp }}]</span>
+                            <span class="ml-2">{{ log.action }}</span>
+                          </div>
+                        </div>
+                      </div>
+
+                      <!-- Código -->
+                      <div v-else-if="block.type === 'code-viewer'" class="space-y-2">
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Código' }}</p>
+                        <pre class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-950 text-gray-50 text-xs font-mono overflow-x-auto"><code>{{ block.code }}</code></pre>
+                      </div>
                     </div>
                   </div>
                 </template>
