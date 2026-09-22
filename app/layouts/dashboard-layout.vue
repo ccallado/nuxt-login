@@ -48,7 +48,7 @@
 
     <UDashboardSearch :groups="groups" />
 
-    <UDashboardPanel class="flex-1 w-full min-w-0">
+    <UDashboardPanel class="flex-1 w-full min-w-0 h-full">
       <slot />
     </UDashboardPanel>
   </UDashboardGroup>

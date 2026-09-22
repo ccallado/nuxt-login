@@ -157,15 +157,14 @@ const deleteTable = async (tableName: string) => {
   <NuxtLayout name="dashboard-layout">
     <UDashboardPanel
       grow
-      class="flex flex-col min-w-0 w-full"
+      class="flex flex-col min-w-0 w-full h-full"
     >
       <UDashboardNavbar title="Generador de Tablas">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
       </UDashboardNavbar>
-
-      <div class="p-6 space-y-6">
+      <div class="p-6 space-y-6 flex-1 min-h-0">
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
             Generador Visual de Tablas (PostgreSQL)
@@ -175,10 +174,13 @@ const deleteTable = async (tableName: string) => {
           </p>
         </div>
 
-        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
+        <!-- SOLUCIÓN 1: Restringir la altura máxima del Grid en pantallas grandes -->
+        <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-[calc(100vh-14rem)]">
+
           <!-- COLUMNA 1 Y 2: LISTADO DE TABLAS REALES -->
-          <div class="lg:col-span-2 space-y-4">
-            <div class="flex items-center justify-between">
+          <!-- SOLUCIÓN 2: Añadido flex flex-col e h-full con overflow para aislar el scroll de la tabla -->
+          <div class="lg:col-span-2 flex flex-col h-full min-h-0 space-y-4">
+            <div class="flex items-center justify-between shrink-0">
               <UInput
                 v-model="searchQuery"
                 icon="i-heroicons-magnifying-glass"
@@ -206,64 +208,67 @@ const deleteTable = async (tableName: string) => {
               </p>
             </div>
 
-            <UTable
-              v-else
-              :data="filteredTables"
-              :columns="columns"
-              class="border border-gray-200 dark:border-gray-800 rounded-xl overflow-hidden bg-white dark:bg-gray-900"
-            >
-              <template #tableName-cell="{ row }">
-                <div class="flex items-center gap-2">
-                  <span class="font-mono font-bold text-primary-600 dark:text-primary-400">{{ row.original.tableName }}</span>
-                  <UBadge
-                    v-if="row.original.isProtected"
-                    color="neutral"
-                    variant="subtle"
-                    size="xs"
-                    label="Sistema"
-                  />
-                </div>
-              </template>
+            <!-- Contenedor con scroll asignado expresamente para la tabla física -->
+            <div v-else class="flex-1 overflow-y-auto min-h-0 border border-gray-200 dark:border-gray-800 rounded-xl bg-white dark:bg-gray-900">
+              <UTable
+                :data="filteredTables"
+                :columns="columns"
+                class="w-full"
+              >
+                <template #tableName-cell="{ row }">
+                  <div class="flex items-center gap-2">
+                    <span class="font-mono font-bold text-primary-600 dark:text-primary-400">{{ row.original.tableName }}</span>
+                    <UBadge
+                      v-if="row.original.isProtected"
+                      color="neutral"
+                      variant="subtle"
+                      size="xs"
+                      label="Sistema"
+                    />
+                  </div>
+                </template>
 
-              <template #columns-cell="{ row }">
-                <div class="flex flex-wrap gap-1">
-                  <span
-                    v-for="c in row.original.columns"
-                    :key="c.name"
-                    class="px-1.5 py-0.5 font-mono text-[10px] rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400"
-                    :title="c.dataType"
-                  >
-                    {{ c.name }}{{ c.isPrimaryKey ? ' 🔑' : '' }}
-                  </span>
-                </div>
-              </template>
+                <template #columns-cell="{ row }">
+                  <div class="flex flex-wrap gap-1">
+                    <span
+                      v-for="c in row.original.columns"
+                      :key="c.name"
+                      class="px-1.5 py-0.5 font-mono text-[10px] rounded bg-gray-100 dark:bg-gray-800 border border-gray-200 dark:border-gray-700 text-gray-600 dark:text-gray-400"
+                      :title="c.dataType"
+                    >
+                      {{ c.name }}{{ c.isPrimaryKey ? ' 🔑' : '' }}
+                    </span>
+                  </div>
+                </template>
 
-              <template #actions-cell="{ row }">
-                <div class="flex justify-end gap-1">
-                  <UButton
-                    color="neutral"
-                    variant="ghost"
-                    icon="i-heroicons-pencil-square"
-                    size="sm"
-                    :disabled="row.original.isProtected"
-                    @click="selectTableForEdit(row.original)"
-                  />
-                  <UButton
-                    color="error"
-                    variant="ghost"
-                    icon="i-heroicons-trash"
-                    size="sm"
-                    :disabled="row.original.isProtected"
-                    @click="deleteTable(row.original.tableName)"
-                  />
-                </div>
-              </template>
-            </UTable>
+                <template #actions-cell="{ row }">
+                  <div class="flex justify-end gap-1">
+                    <UButton
+                      color="neutral"
+                      variant="ghost"
+                      icon="i-heroicons-pencil-square"
+                      size="sm"
+                      :disabled="row.original.isProtected"
+                      @click="selectTableForEdit(row.original)"
+                    />
+                    <UButton
+                      color="error"
+                      variant="ghost"
+                      icon="i-heroicons-trash"
+                      size="sm"
+                      :disabled="row.original.isProtected"
+                      @click="deleteTable(row.original.tableName)"
+                    />
+                  </div>
+                </template>
+              </UTable>
+            </div>
           </div>
 
           <!-- COLUMNA 3: PANEL DE CREACIÓN / EDICIÓN -->
-          <div class="lg:col-span-1">
-            <div class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl sticky top-6 max-h-[calc(100vh-3rem)] flex flex-col gap-5 overflow-hidden">
+          <!-- SOLUCIÓN 3: El contenedor padre directo utiliza h-full y min-h-0 para activar el overflow interior -->
+          <div class="lg:col-span-1 h-full min-h-0">
+            <div class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl flex flex-col gap-5 overflow-y-auto h-full">
               <h3 class="shrink-0 font-bold text-gray-900 dark:text-white flex items-center gap-2">
                 <UIcon
                   :name="isEditing ? 'i-heroicons-pencil' : 'i-heroicons-plus-circle'"
@@ -343,7 +348,7 @@ const deleteTable = async (tableName: string) => {
                 </div>
               </div>
 
-              <div class="shrink-0 flex gap-2">
+              <div class="shrink-0 flex gap-2 sticky bottom-0 bg-white dark:bg-gray-900 pt-3 border-t border-gray-100 dark:border-gray-700">
                 <UButton
                   block
                   color="primary"
