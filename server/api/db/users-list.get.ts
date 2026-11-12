@@ -9,7 +9,7 @@ export default defineEventHandler(async (event) => {
   try {
     // Consulta directa y RAW a la tabla users de Postgres
     const result = await db.execute(sql.raw(`SELECT id, email FROM "users" ORDER BY email ASC`))
-    const cleanUsers = result.rows || result || []
+    const cleanUsers = result
 
     // console.log('🛢️ [BD SERVER] Lista de usuarios extraída con éxito:', cleanUsers.length)
     return cleanUsers

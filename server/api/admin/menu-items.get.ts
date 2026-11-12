@@ -23,7 +23,7 @@ export default defineEventHandler(async (event) => {
             actReq: item.actReq || undefined,
             varReq: item.varReq || undefined,
             // 👑 CORRECCIÓN 1: Conservar el badge si la base de datos lo trae por defecto
-            badge: item.badge || undefined
+            badge: undefined
           }
 
           // 👑 INTERCEPCIÓN EN CALIENTE: Si es el enlace de sesiones, le inyectamos el badge en vivo

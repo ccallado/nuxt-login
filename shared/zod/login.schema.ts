@@ -2,7 +2,7 @@ import z from 'zod'
 
 export const loginSchema = z
   .object({
-    email: z.email('Invalid email'),
+    email: z.union([z.email('Introduce un correo válido'), z.literal('ADMIN')]),
     password: z.string('Password is required').min(6, 'Must be at least 6 characters')
   })
 

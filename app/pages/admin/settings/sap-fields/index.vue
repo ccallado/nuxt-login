@@ -14,7 +14,7 @@
         to="/admin/settings/roles"
         color="neutral"
         variant="ghost"
-        icon="i-heroicons-arrow-left"
+        icon="i-lucide-arrow-left"
         label="Volver a Roles"
       />
     </div>
@@ -25,7 +25,7 @@
         <div class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl space-y-4 sticky top-6">
           <h3 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
             <UIcon
-              name="i-heroicons-plus-circle"
+              name="i-lucide-circle-plus"
               class="text-primary"
             />
             Asociar Nuevo Campo
@@ -76,7 +76,7 @@
               type="submit"
               color="primary"
               block
-              icon="i-heroicons-document-plus"
+              icon="i-lucide-file-plus-2"
               :loading="isSubmitting"
               label="Registrar en Postgres"
             />
@@ -90,7 +90,7 @@
           <!-- Input de búsqueda local rápida -->
           <UInput
             v-model="searchQuery"
-            icon="i-heroicons-magnifying-glass"
+            icon="i-lucide-search"
             placeholder="Filtrar por objeto o campo técnico..."
             class="w-full sm:max-w-xs"
           />
@@ -102,7 +102,7 @@
           class="p-10 text-center text-gray-400 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl"
         >
           <UIcon
-            name="i-heroicons-arrow-path"
+            name="i-lucide-loader-circle"
             class="animate-spin w-6 h-6 mx-auto mb-2 text-primary"
           />
           <p class="text-xs">
@@ -138,7 +138,7 @@
               v-if="row.original.fieldName !== 'ACTVT'"
               color="error"
               variant="ghost"
-              icon="i-heroicons-trash"
+              icon="i-lucide-trash"
               size="sm"
               @click="onDeleteField(row.original.objectName, row.original.fieldName)"
             />

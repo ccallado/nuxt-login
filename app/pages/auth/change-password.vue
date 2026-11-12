@@ -4,11 +4,13 @@ import { newpasswordSchema } from '#shared/zod/new-password.schema'
 import type { NewpasswordSchemaType } from '#shared/zod/new-password.schema'
 import type { NuxtError } from '#app'
 
-// definePageMeta({
-//   middleware: ['authenticated'],
-//   layout: 'dashboard-layout',
-//  roles: ['user']
-// })
+definePageMeta({
+  middleware: ['authenticated'],
+  layout: 'dashboard-layout',
+  autobj: ['USUARIO'],
+  autact: ['01'],
+  autvar: {}
+})
 
 const toast = useToast()
 const route = useRoute()
@@ -22,10 +24,11 @@ const password = reactive<Partial<NewpasswordSchemaType>>({
 })
 
 try {
-  const { data, erroro } = await useFetch('/api/user/verify-token', {
+  const { data, error } = await useFetch('/api/user/verify-token', {
     method: 'POST',
     body: { token }
   })
+  if (!data.value) throw createError({ statusCode: 400, message: 'Token inválido o expirado' })
   password.userId = data.value.userId
 } catch (error) {
   const err = error as NuxtError

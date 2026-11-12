@@ -7,7 +7,7 @@ definePageMeta({
   // autvar: {}
 })
 
-const { session, user, clear: clearSession } = useUserSession()
+const { user, clear: clearSession } = useUserSession()
 
 async function logout() {
   // console.log('Usuario actual en sesión:', user.value)
@@ -29,10 +29,6 @@ async function logout() {
     } catch (error) {
       console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
     } finally {
-      user.value = null
-      if (session.value) {
-        session.value = null
-      }
       await navigateTo('/', { replace: true })
     }
   }
@@ -45,9 +41,10 @@ async function logout() {
     :ui="{ body: 'lg:py-12' }"
   >
     <template #header>
-      <UDashboardNavbar title="Dashboard">
-        <template #leading>
+      <UDashboardNavbar>
+        <template #left>
           <UDashboardSidebarCollapse />
+          <AppBreadcrumb current-label="Dashboard" />
         </template>
       </UDashboardNavbar>
 

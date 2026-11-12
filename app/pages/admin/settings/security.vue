@@ -2,7 +2,8 @@
 import type { FormError, FormSubmitEvent } from '@nuxt/ui'
 import { passwordSchema } from '#shared/zod/password.schema'
 import type { PasswordSchemaType } from '#shared/zod/password.schema'
-import type { NuxtError } from '#app'
+import { getApiErrorMessage } from '~/utils/api-error-message'
+import z from 'zod'
 
 definePageMeta({
   middleware: ['authenticated'],
@@ -17,6 +18,10 @@ const password = reactive<Partial<PasswordSchemaType>>({
   new1: '',
   new2: ''
 })
+
+const { user: sessionUser } = useUserSession()
+const needsEmail = computed(() => sessionUser.value?.name === 'ADMIN'
+  && !z.email().safeParse(sessionUser.value.email).success)
 
 const validate = (state: Partial<PasswordSchemaType>): FormError[] => {
   const errors: FormError[] = []
@@ -38,17 +43,18 @@ async function onSubmit(event: FormSubmitEvent<PasswordSchemaType>) {
     })
     toast.add({
       title: 'Success',
-      description: 'Your password have been updated.',
+      description: needsEmail.value
+        ? `Contraseña actualizada. Enviamos un enlace de verificación a ${event.data.email}.`
+        : 'Your password have been updated.',
       icon: 'i-lucide-check',
       color: 'success'
     })
     await clearSession()
     await navigateTo('/login')
   } catch (error) {
-    const err = error as NuxtError
     toast.add({
       title: 'Error',
-      description: err.statusText || 'Failed to update your password.',
+      description: getApiErrorMessage(error, 'No se pudo actualizar la contraseña.'),
       icon: 'i-lucide-x',
       color: 'error'
     })
@@ -92,6 +98,20 @@ async function onSubmit(event: FormSubmitEvent<PasswordSchemaType>) {
           v-model="password.new2"
           type="password"
           placeholder="Retype new password"
+          class="w-full"
+        />
+      </UFormField>
+
+      <UFormField
+        v-if="needsEmail"
+        name="email"
+        label="Correo electrónico"
+        required
+      >
+        <UInput
+          v-model="password.email"
+          type="email"
+          placeholder="Introduce tu correo"
           class="w-full"
         />
       </UFormField>

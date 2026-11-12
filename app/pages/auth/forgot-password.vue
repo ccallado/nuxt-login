@@ -3,6 +3,14 @@ import { forgotPasswordSchema } from '#shared/zod/forgot-password.schema'
 import type { ForgotPasswordSchemaType } from '#shared/zod/forgot-password.schema'
 import type { NuxtError } from '#app'
 
+definePageMeta({
+  middleware: ['authenticated'],
+  layout: 'dashboard-layout',
+  autobj: ['USUARIO'],
+  autact: ['01'],
+  autvar: {}
+})
+
 const toast = useToast()
 const loading = ref(false)
 const sended = ref(false)

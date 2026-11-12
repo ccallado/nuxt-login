@@ -1,30 +1,35 @@
-<!-- app/pages/admin/db-generator.vue -->
+<!-- app/pages/admin/paginas/db-generator.vue -->
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import type { NuxtError } from '#app'
 
 definePageMeta({
   middleware: ['authenticated'],
   layout: 'dashboard-layout',
   autobj: ['ADMIN'],
-  autact: ['*'],
+  autact: ['01'],
   autvar: {}
 })
 
-type ColumnType = 'text' | 'integer' | 'boolean' | 'timestamp'
+type ColumnType = 'text' | 'integer' | 'boolean' | 'timestamp' | 'foreignkey'
 
 interface ColumnDraft {
   name: string
   type: ColumnType
   notNull: boolean
+  references: { table: string, column: string }
+  displayField?: string
 }
 
 interface TableColumnInfo {
   name: string
   dataType: string
+  type?: string
   notNull: boolean
   hasDefault: boolean
   isPrimaryKey: boolean
+  references?: { table: string, column: string }
+  displayField?: string
 }
 
 interface TableInfo {
@@ -50,13 +55,29 @@ const columns = [
 // Formulario único: sirve tanto para crear una tabla nueva como para editar la seleccionada
 const tableForm = reactive({
   tableName: '',
-  columns: [{ name: 'id', type: 'integer' as ColumnType, notNull: true }] as ColumnDraft[]
+  columns: [{ name: 'id', type: 'integer' as ColumnType, notNull: true, references: { table: '', column: '' } }] as ColumnDraft[]
 })
 
 // Columnas que existían al entrar en modo edición y que el usuario decide eliminar
 const columnsToDrop = ref<string[]>([])
 // Snapshot de columnas originales al entrar en modo edición (para saber cuáles son nuevas)
 const originalColumnNames = ref<string[]>([])
+
+// Asegura que una columna tenga references siempre como objeto con table y column, y displayField
+const ensureColumnReferences = (column: ColumnDraft): ColumnDraft => ({
+  ...column,
+  references: column.references || { table: '', column: '' },
+  displayField: column.displayField || ''
+})
+
+// Watcher para normalizar references en todas las columnas cuando cambian
+watch(() => tableForm.columns, (columns) => {
+  columns.forEach((col) => {
+    if (!col.references) {
+      col.references = { table: '', column: '' }
+    }
+  })
+}, { deep: true, immediate: true })
 
 const filteredTables = computed(() => {
   if (!tablesData.value) return []
@@ -65,8 +86,28 @@ const filteredTables = computed(() => {
   return tablesData.value.filter(t => t.tableName.toLowerCase().includes(query))
 })
 
+// Tablas disponibles para foreign keys (excluye la tabla que estamos editando)
+const refTableOptions = computed(() => {
+  if (!tablesData.value) return []
+  return tablesData.value
+    .filter(t => t.tableName !== tableForm.tableName && !t.isProtected)
+    .map(t => ({ label: t.tableName, value: t.tableName }))
+})
+
+const getRefColumnOptions = (tableName: string) => {
+  if (!tableName || !tablesData.value) return []
+  const refTable = tablesData.value.find(t => t.tableName === tableName)
+  if (!refTable) return []
+  return refTable.columns.map(c => ({ label: c.name, value: c.name }))
+}
+
 const addColumn = () => {
-  tableForm.columns.push({ name: '', type: 'text', notNull: false })
+  tableForm.columns.push(ensureColumnReferences({
+    name: '',
+    type: 'text',
+    notNull: false,
+    references: { table: '', column: '' }
+  }))
 }
 
 const removeColumn = (index: number) => {
@@ -83,7 +124,12 @@ const initNewTableForm = () => {
   columnsToDrop.value = []
   originalColumnNames.value = []
   tableForm.tableName = ''
-  tableForm.columns = [{ name: 'id', type: 'integer', notNull: true }]
+  tableForm.columns = [ensureColumnReferences({
+    name: 'id',
+    type: 'integer',
+    notNull: true,
+    references: { table: '', column: '' }
+  })]
 }
 
 // Carga una tabla existente en el panel derecho para poder añadir/quitar columnas
@@ -91,10 +137,12 @@ const selectTableForEdit = (table: TableInfo) => {
   isEditing.value = true
   columnsToDrop.value = []
   tableForm.tableName = table.tableName
-  tableForm.columns = table.columns.map(c => ({
+  tableForm.columns = table.columns.map(c => ensureColumnReferences({
     name: c.name,
-    type: (['text', 'integer', 'boolean', 'timestamp'].includes(c.dataType) ? c.dataType : 'text') as ColumnType,
-    notNull: c.notNull
+    type: (c.type || (['text', 'integer', 'boolean', 'timestamp'].includes(c.dataType) ? c.dataType : 'text')) as ColumnType,
+    notNull: c.notNull,
+    references: c.references || { table: '', column: '' },
+    displayField: c.displayField || ''
   }))
   originalColumnNames.value = tableForm.columns.map(c => c.name)
 }
@@ -108,7 +156,20 @@ const saveTable = async () => {
   isSubmitting.value = true
   try {
     if (isEditing.value) {
-      const addColumns = tableForm.columns.filter(c => c.name && !originalColumnNames.value.includes(c.name))
+      const rawAddColumns = tableForm.columns.filter(c => c.name && !originalColumnNames.value.includes(c.name))
+      const addColumns = rawAddColumns.map(c => {
+        const isFK = c.type === 'foreignkey'
+        return {
+          name: c.name,
+          type: c.type,
+          notNull: c.notNull,
+          displayField: c.displayField || '',
+          references: isFK ? {
+            table: c.references?.table || '',
+            column: c.references?.column || 'id'
+          } : undefined
+        }
+      })
       await $fetch('/api/db/tables', {
         method: 'PUT',
         body: {
@@ -117,22 +178,32 @@ const saveTable = async () => {
           dropColumns: columnsToDrop.value
         }
       })
-      toast.add({ title: 'Tabla actualizada', description: `"${tableForm.tableName}" se modificó con éxito.`, color: 'success', icon: 'i-heroicons-check' })
+      toast.add({ title: 'Tabla actualizada', description: `"${tableForm.tableName}" se modificó con éxito.`, color: 'success', icon: 'i-lucide-check' })
     } else {
+      const columns = tableForm.columns.map(c => ({
+        name: c.name,
+        type: c.type,
+        notNull: c.notNull,
+        displayField: c.displayField || '',
+        references: c.type === 'foreignkey' ? {
+          table: c.references?.table || '',
+          column: c.references?.column || 'id'
+        } : undefined
+      }))
       await $fetch('/api/db/tables', {
         method: 'POST',
         body: {
           tableName: tableForm.tableName.toLowerCase().trim(),
-          columns: tableForm.columns
+          columns
         }
       })
-      toast.add({ title: 'Tabla creada', description: `"${tableForm.tableName}" se creó con éxito en PostgreSQL.`, color: 'success', icon: 'i-heroicons-check' })
+      toast.add({ title: 'Tabla creada', description: `"${tableForm.tableName}" se creó con éxito en PostgreSQL.`, color: 'success', icon: 'i-lucide-check' })
     }
     initNewTableForm()
     await refresh()
   } catch (error) {
     const err = error as NuxtError<{ message?: string }>
-    toast.add({ title: 'Error', description: err.data?.message || 'Error desconocido', color: 'error', icon: 'i-heroicons-x-mark' })
+    toast.add({ title: 'Error', description: err.data?.message || 'Error desconocido', color: 'error', icon: 'i-lucide-x' })
   } finally {
     isSubmitting.value = false
   }
@@ -143,7 +214,7 @@ const deleteTable = async (tableName: string) => {
 
   try {
     await $fetch(`/api/db/tables?table=${tableName}`, { method: 'DELETE' })
-    toast.add({ title: 'Tabla eliminada', description: `"${tableName}" se eliminó de PostgreSQL.`, color: 'success', icon: 'i-heroicons-trash' })
+    toast.add({ title: 'Tabla eliminada', description: `"${tableName}" se eliminó de PostgreSQL.`, color: 'success', icon: 'i-lucide-trash' })
     if (tableForm.tableName === tableName) initNewTableForm()
     await refresh()
   } catch (error) {
@@ -154,17 +225,19 @@ const deleteTable = async (tableName: string) => {
 </script>
 
 <template>
-  <NuxtLayout name="dashboard-layout">
+  <div class="space-y-2">
+  <!-- <NuxtLayout name="dashboard-layout"> -->
     <UDashboardPanel
       grow
       class="flex flex-col min-w-0 w-full h-full"
     >
-      <UDashboardNavbar title="Generador de Tablas">
+      <!-- <UDashboardNavbar title="Generador de Tablas">
         <template #leading>
           <UDashboardSidebarCollapse />
         </template>
-      </UDashboardNavbar>
-      <div class="p-6 space-y-6 flex-1 min-h-0">
+      </UDashboardNavbar> -->
+      <div class="p-6 space-y-2">
+     <!-- <div class="p-6 space-y-6 flex-1 min-h-0"> -->
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
             Generador Visual de Tablas (PostgreSQL)
@@ -176,20 +249,19 @@ const deleteTable = async (tableName: string) => {
 
         <!-- SOLUCIÓN 1: Restringir la altura máxima del Grid en pantallas grandes -->
         <div class="grid grid-cols-1 lg:grid-cols-3 gap-6 lg:h-[calc(100vh-14rem)]">
-
           <!-- COLUMNA 1 Y 2: LISTADO DE TABLAS REALES -->
           <!-- SOLUCIÓN 2: Añadido flex flex-col e h-full con overflow para aislar el scroll de la tabla -->
           <div class="lg:col-span-2 flex flex-col h-full min-h-0 space-y-4">
             <div class="flex items-center justify-between shrink-0">
               <UInput
                 v-model="searchQuery"
-                icon="i-heroicons-magnifying-glass"
+                icon="i-lucide-search"
                 placeholder="Buscar tabla (ej: propiedades)..."
                 class="w-full sm:max-w-xs"
               />
               <UButton
                 color="primary"
-                icon="i-heroicons-plus"
+                icon="i-lucide-plus"
                 label="Nueva Tabla"
                 @click="initNewTableForm"
               />
@@ -200,7 +272,7 @@ const deleteTable = async (tableName: string) => {
               class="p-10 text-center text-gray-400 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl"
             >
               <UIcon
-                name="i-heroicons-arrow-path"
+                name="i-lucide-loader-circle"
                 class="animate-spin w-6 h-6 mx-auto mb-2 text-primary"
               />
               <p class="text-xs">
@@ -209,7 +281,10 @@ const deleteTable = async (tableName: string) => {
             </div>
 
             <!-- Contenedor con scroll asignado expresamente para la tabla física -->
-            <div v-else class="flex-1 overflow-y-auto min-h-0 border border-gray-200 dark:border-gray-800 rounded-xl bg-white dark:bg-gray-900">
+            <div
+              v-else
+              class="flex-1 overflow-y-auto min-h-0 border border-gray-200 dark:border-gray-800 rounded-xl bg-white dark:bg-gray-900"
+            >
               <UTable
                 :data="filteredTables"
                 :columns="columns"
@@ -246,7 +321,7 @@ const deleteTable = async (tableName: string) => {
                     <UButton
                       color="neutral"
                       variant="ghost"
-                      icon="i-heroicons-pencil-square"
+                      icon="i-lucide-square-pen"
                       size="sm"
                       :disabled="row.original.isProtected"
                       @click="selectTableForEdit(row.original)"
@@ -254,7 +329,7 @@ const deleteTable = async (tableName: string) => {
                     <UButton
                       color="error"
                       variant="ghost"
-                      icon="i-heroicons-trash"
+                      icon="i-lucide-trash"
                       size="sm"
                       :disabled="row.original.isProtected"
                       @click="deleteTable(row.original.tableName)"
@@ -271,7 +346,7 @@ const deleteTable = async (tableName: string) => {
             <div class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl flex flex-col gap-5 overflow-y-auto h-full">
               <h3 class="shrink-0 font-bold text-gray-900 dark:text-white flex items-center gap-2">
                 <UIcon
-                  :name="isEditing ? 'i-heroicons-pencil' : 'i-heroicons-plus-circle'"
+                  :name="isEditing ? 'i-lucide-pencil' : 'i-lucide-circle-plus'"
                   class="text-primary"
                 />
                 {{ isEditing ? `Editar: ${tableForm.tableName}` : 'Crear Nueva Tabla' }}
@@ -285,7 +360,7 @@ const deleteTable = async (tableName: string) => {
                 <UInput
                   v-model="tableForm.tableName"
                   placeholder="ej. productos"
-                  icon="i-heroicons-circle-stack"
+                  icon="i-lucide-database"
                   :disabled="isEditing"
                   class="w-full"
                 />
@@ -295,7 +370,7 @@ const deleteTable = async (tableName: string) => {
                 <div class="shrink-0 flex justify-between items-center">
                   <span class="text-xs font-semibold text-gray-700 dark:text-gray-300">Columnas:</span>
                   <UButton
-                    icon="i-heroicons-plus"
+                    icon="i-lucide-plus"
                     size="xs"
                     variant="subtle"
                     label="Añadir Columna"
@@ -323,12 +398,35 @@ const deleteTable = async (tableName: string) => {
                         { label: 'Texto', value: 'text' },
                         { label: 'Entero', value: 'integer' },
                         { label: 'Booleano', value: 'boolean' },
-                        { label: 'Timestamp', value: 'timestamp' }
+                        { label: 'Timestamp', value: 'timestamp' },
+                        { label: 'Clave Foránea', value: 'foreignkey' }
                       ]"
                       size="sm"
                       class="w-32"
                       :disabled="index === 0"
                     />
+
+                    <template v-if="col.type === 'foreignkey'">
+                      <USelect
+                        v-model="col.references.table"
+                        :items="refTableOptions"
+                        size="sm"
+                        class="w-32"
+                        placeholder="Tabla FK"
+                        :disabled="index === 0"
+                      />
+                      <USelect
+                        v-model="col.displayField"
+                        :items="getRefColumnOptions(col.references.table || '')"
+                        size="sm"
+                        class="w-32"
+                        placeholder="Campo a mostrar"
+                        :disabled="index === 0 || !col.references.table"
+                      />
+                      <span class="text-xs text-gray-500 dark:text-gray-400 w-28">
+                        (FK → {{ col.displayField || '?' }})
+                      </span>
+                    </template>
 
                     <UCheckbox
                       v-if="index !== 0"
@@ -340,7 +438,7 @@ const deleteTable = async (tableName: string) => {
                       v-if="index !== 0"
                       color="error"
                       variant="ghost"
-                      icon="i-heroicons-x-mark"
+                      icon="i-lucide-x"
                       size="xs"
                       @click="removeColumn(index)"
                     />
@@ -354,7 +452,7 @@ const deleteTable = async (tableName: string) => {
                   color="primary"
                   :loading="isSubmitting"
                   :label="isEditing ? 'Guardar Cambios' : 'Crear Tabla'"
-                  icon="i-heroicons-check"
+                  icon="i-lucide-check"
                   @click="saveTable"
                 />
                 <UButton
@@ -370,5 +468,6 @@ const deleteTable = async (tableName: string) => {
         </div>
       </div>
     </UDashboardPanel>
-  </NuxtLayout>
+  <!-- </NuxtLayout> -->
+  </div>
 </template>

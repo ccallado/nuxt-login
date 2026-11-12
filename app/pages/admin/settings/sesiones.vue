@@ -2,9 +2,9 @@
 definePageMeta({
   middleware: ['authenticated'],
   layout: 'dashboard-layout',
-  // autobj: ['ADMIN'],
-  // autact: ['*'],
-  // autvar: {}
+  autobj: ['ADMIN'],
+  autact: ['01'],
+  autvar: {}
 })
 </script>
 
@@ -16,13 +16,7 @@ definePageMeta({
       variant="naked"
       orientation="horizontal"
       class="mb-4"
-    >
-      <UButton
-        label="Invite people"
-        color="neutral"
-        class="w-fit lg:ms-auto"
-      />
-    </UPageCard>
+    />
     <UPageCard
       variant="soft"
       orientation="vertical"

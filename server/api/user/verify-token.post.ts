@@ -13,6 +13,9 @@ export default eventHandler(async (event) => {
   try {
     // Verificar y decodificar el token JWT
     const decoded = jwt.verify(token, config.secretJwtKey)
+    if (typeof decoded === 'string' || typeof decoded.userId !== 'number') {
+      throw createError({ statusCode: 400, message: 'Invalid or expired token' })
+    }
     // const userId = decoded.userId
     return { userId: decoded.userId }
   } catch (error) {

@@ -6,6 +6,14 @@ definePageMeta({
   autact: ['01'],
   autvar: ['']
 })
+
+const route = useRoute()
+
+const propertyPageLabels: Record<string, string> = {
+  '/propiedades/propiedadesCrud': 'Listado',
+  '/propiedades/formulario': 'Formulario'
+}
+const breadcrumbLabel = computed(() => propertyPageLabels[route.path])
 </script>
 
 <template>
@@ -14,9 +22,10 @@ definePageMeta({
     :ui="{ body: 'lg:py-12' }"
   >
     <template #header>
-      <UDashboardNavbar title="Propiedades">
-        <template #leading>
+      <UDashboardNavbar>
+        <template #left>
           <UDashboardSidebarCollapse />
+          <AppBreadcrumb :current-label="breadcrumbLabel" />
         </template>
       </UDashboardNavbar>
 
@@ -28,7 +37,7 @@ definePageMeta({
     </template>
 
     <template #body>
-      <div class="flex flex-col gap-4 sm:gap-6 lg:gap-12 w-full lg:max-w-7xl mx-auto">
+      <div class="flex w-full flex-col gap-4 sm:gap-6 lg:gap-12">
         <NuxtPage />
       </div>
     </template>

@@ -14,7 +14,7 @@
         to="/admin/settings/roles"
         color="neutral"
         variant="ghost"
-        icon="i-heroicons-arrow-left"
+        icon="i-lucide-arrow-left"
         label="Volver a Roles"
       />
     </div>
@@ -25,13 +25,13 @@
         <div class="flex items-center justify-between">
           <UInput
             v-model="searchQuery"
-            icon="i-heroicons-magnifying-glass"
+            icon="i-lucide-search"
             placeholder="Buscar objeto SAP (Ej: F_BKPF)..."
             class="w-full sm:max-w-xs"
           />
           <UButton
             color="primary"
-            icon="i-heroicons-plus"
+            icon="i-lucide-plus"
             label="Nuevo Objeto Superior"
             @click="initNewObjectForm"
           />
@@ -42,7 +42,7 @@
           class="p-10 text-center text-gray-400 border border-dashed border-gray-200 dark:border-gray-800 rounded-xl"
         >
           <UIcon
-            name="i-heroicons-arrow-path"
+            name="i-lucide-loader-circle"
             class="animate-spin w-6 h-6 mx-auto mb-2 text-primary"
           />
           <p
@@ -80,14 +80,14 @@
               <UButton
                 color="neutral"
                 variant="ghost"
-                icon="i-heroicons-pencil-square"
+                icon="i-lucide-square-pen"
                 size="sm"
                 @click="selectObjectForEdit(row.original)"
               />
               <UButton
                 color="error"
                 variant="ghost"
-                icon="i-heroicons-trash"
+                icon="i-lucide-trash"
                 size="sm"
                 @click="onDeleteObject(row.original.objectName)"
               />
@@ -103,7 +103,7 @@
           <div>
             <h3 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
               <UIcon
-                :name="isEditing ? 'i-heroicons-pencil' : 'i-heroicons-plus-circle'"
+                :name="isEditing ? 'i-lucide-pencil' : 'i-lucide-circle-plus'"
                 class="text-primary"
               />
               {{ isEditing ? `Gestionar: ${objectForm.objectName}` : 'Registrar Objeto SAP' }}
@@ -171,7 +171,7 @@
               <UButton
                 color="neutral"
                 variant="subtle"
-                icon="i-heroicons-plus"
+                icon="i-lucide-plus"
                 size="sm"
                 @click="onAddSubField"
               />
@@ -189,7 +189,7 @@
                   v-if="c.fieldName !== 'ACTVT'"
                   color="error"
                   variant="ghost"
-                  icon="i-heroicons-x-mark"
+                  icon="i-lucide-x"
                   size="xs"
                   @click="onDeleteSubField(c.fieldName)"
                 />

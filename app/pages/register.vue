@@ -41,14 +41,14 @@ const fields: AuthFormField[] = [{
 
 const providers = [{
   label: 'Google',
-  icon: 'i-simple-icons-google',
+  icon: 'i-lucide-globe',
   onClick: () => {
     window.location.href = '/api/auth/google'
     toast.add({ title: 'Google', description: 'Login with Google' })
   }
 }, {
   label: 'GitHub',
-  icon: 'i-simple-icons-github',
+  icon: 'i-lucide-github',
   onClick: () => {
     window.location.href = '/api/auth/github'
     // toast.add({ title: 'GitHub', description: 'Login with GitHub' })

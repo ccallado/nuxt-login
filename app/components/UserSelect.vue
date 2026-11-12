@@ -90,7 +90,7 @@ watch(() => props.modelValue, (newVal) => {
         :placeholder="placeholder || 'Buscar usuario...'"
         class="..."
         autocomplete="off"
-        @input="(e) => { searchQuery = (e.target as HTMLInputElement).value; if (!isOpen) isOpen = true; }"
+        @input="(e: Event) => { searchQuery = (e.target as HTMLInputElement).value; if (!isOpen) isOpen = true; }"
         @focus="isOpen = true"
       >
       <!-- Botón para limpiar o icono de flecha -->
@@ -99,14 +99,14 @@ watch(() => props.modelValue, (newVal) => {
         @click.stop="clearSelection"
         class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
       >
-        <UIcon name="i-heroicons-x-mark-20-solid" class="w-5 h-5" />
+        <UIcon name="i-lucide-x" class="w-5 h-5" />
       </button>
       <button
         v-else
         @click.stop="toggleDropdown"
         class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"
       >
-        <UIcon name="i-heroicons-chevron-down-20-solid" class="w-5 h-5" />
+        <UIcon name="i-lucide-chevron-down" class="w-5 h-5" />
       </button>
     </div>
 

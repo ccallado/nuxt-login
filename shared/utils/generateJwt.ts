@@ -1,11 +1,5 @@
 import jwt from "jsonwebtoken"
 
-interface GenerateJwtParams {
-  userId: number
-  secretKey: string
-  expiresIn: number
-}
-
-export default function (userId, secretKey, expiresIn): GenerateJwtParams {
+export default function (userId: number, secretKey: string, expiresIn: number): string {
   return jwt.sign({ userId }, secretKey, { expiresIn })
 }

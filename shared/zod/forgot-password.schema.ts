@@ -5,4 +5,4 @@ export const forgotPasswordSchema = z
     email: z.email('Invalid email').trim(),
   })
 
-export type ForgotPasswordSchemaType = z.ifer<typeof forgotPasswordSchema>
+export type ForgotPasswordSchemaType = z.infer<typeof forgotPasswordSchema>

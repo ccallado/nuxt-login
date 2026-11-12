@@ -1,3 +1,18 @@
+<script setup>
+// UseFetch aprovecha el SSR de Nuxt 4 de forma nativa
+const { data: propiedades, status } = await useFetch('/api/propiedades', {
+  default: () => []
+})
+
+definePageMeta({
+  middleware: ['authenticated'],
+  layout: 'dashboard-layout',
+  autobj: ['PROPIEDADES'],
+  autact: ['01'],
+  autvar: {}
+})
+</script>
+
 <template>
   <div>
     <UPageCard
@@ -36,18 +51,3 @@
     </UPageCard>
   </div>
 </template>
-
-<script setup>
-// UseFetch aprovecha el SSR de Nuxt 4 de forma nativa
-const { data: propiedades, status } = await useFetch('/api/propiedades', {
-  default: () => []
-})
-
-definePageMeta({
-  middleware: ['authenticated'],
-  layout: 'dashboard-layout',
-  autobj: ['PROPIEDADES'],
-  autact: ['01'],
-  autvar: {}
-})
-</script>

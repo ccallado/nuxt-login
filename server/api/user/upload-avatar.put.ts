@@ -39,8 +39,13 @@ export default eventHandler(async (event) => {
     // Obtener el usuario actual para verificar si tiene avatar previo
     const currentUser = await await db.select().from(users).where(eq(users.email, session.user.email)).limit(1)
 
-    if (currentUser[0].avatar) {
-      const oldFileName = path.basename(currentUser[0].avatar)
+    const existingUser = currentUser[0]
+    if (!existingUser) {
+      throw createError({ statusCode: 404, message: 'No existe el usuario' })
+    }
+
+    if (existingUser.avatar) {
+      const oldFileName = path.basename(existingUser.avatar)
       const oldFilePath = path.join(process.cwd(), UPLOAD_DIR, oldFileName)
       try {
         await fs.unlink(oldFilePath)
@@ -81,7 +86,7 @@ export default eventHandler(async (event) => {
     if (error instanceof z.ZodError) {
       throw createError({
         statusCode: 400,
-        message: error.errors[0].message
+        message: error.issues[0]?.message || 'Archivo inválido'
       })
     }
 

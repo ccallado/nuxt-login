@@ -15,6 +15,7 @@ interface CustomNavigationItem extends NavigationMenuItem {
 
 const route = useRoute()
 const { checkAuthority } = useSAPAuth()
+const submenuKey = computed(() => `submenu-dynamic-component-${route.path}`)
 
 // 1. Inyectamos la sesión del usuario del cliente
 const { user } = useUserSession()
@@ -22,7 +23,7 @@ const { user } = useUserSession()
 // 👑 CONSULTA EN CASCADA CON WATCH AUTOMÁTICO:
 // El componente vigila route.path. Si cambias entre páginas con menú, se refresca solo.
 const { data: dbSubMenu } = await useAsyncData(
-  'submenu-dynamic-component-key',
+  submenuKey,
   () => $fetch<CustomNavigationItem[][]>(`/api/admin/submenu-items?path=${encodeURIComponent(route.path)}`),
   { watch: [() => route.path, user] }
 )
@@ -78,11 +79,6 @@ const links = computed<NavigationMenuItem[][]>(() => {
     :items="links"
     highlight
     class="-mx-1 flex-1"
-    :ui="{
-      popover: {
-        content: 'max-h-[none]! h-auto! overflow-visible! min-w-48 shadow-xl border border-gray-800'
-      },
-      childList: 'max-h-[none]! h-auto! overflow-visible!'
-    }"
+    :ui="{ childList: 'max-h-[none]! h-auto! overflow-visible!' }"
   />
 </template>

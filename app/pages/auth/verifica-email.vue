@@ -12,7 +12,7 @@ try {
     body: { token }
   })
   // console.log(data.value)
-  const email = data.value.mail
+  const email = data.value?.mail
   // console.log(email)
   await refreshSession()
   await navigateTo('/admin/dashboard')

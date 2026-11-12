@@ -1,5 +1,5 @@
 // server/api/auth/sync-check.get.ts
-import { eq, sql } from 'drizzle-orm'
+import { eq } from 'drizzle-orm'
 import { users } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
@@ -7,25 +7,6 @@ export default defineEventHandler(async (event) => {
 
   if (!session.user) {
     return { mustRefresh: false }
-  }
-
-  try {
-    // console.log({ session })
-    const sId = session.user.sessionId || session.user.sessionId
-    const uId = session.user.id
-
-    if (sId) {
-      // Intento A: Actualizar por el ID estricto de la Sesión activa (Recomendado)
-      await db.execute(sql.raw(`
-        UPDATE "user_sessions"
-        SET "modified_at" = NOW()
-        WHERE "id" = '${String(sId)}'
-      `))
-    }
-
-    // console.log(`⏱️ [RELIC] Marca 'modifiedAt' actualizada con éxito para el usuario: ${uId}`)
-  } catch (err: any) {
-    console.warn('⚠️ No se pudo inyectar modifiedAt en Postgres:', err.message)
   }
 
   // 2. Obtener la marca de tiempo guardada en la cookie encriptada del navegador

@@ -1,0 +1,9 @@
+Z_ADMIN,MIO,Mio
+Z_ADMIN,BUKR,8510
+Z_ADMIN,VERGS,Filtro Organizacional para ${fName}
+ADMIN,ACTVT,Actividades de Autorización
+ADMIN,ROLES,Filtro Organizacional para ${fName}
+ADMIN,USUARIOS,Filtro Organizacional para ${fName}
+USUARIO,ACTVT,Actividades de Autorización
+Z_ADMIN,ACTVT,Filtro Organizacional para ${fName}
+PROPIEDADES,ACTVT,Actividades de Autorización

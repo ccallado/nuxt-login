@@ -1,0 +1,12 @@
+{
+  "dialect": "postgresql",
+  "schema": ".nuxt/hub/db/schema.mjs",
+  "out": "server/db/migrations/postgresql",
+  "dbCredentials": {
+    "host": "localhost",
+    "port": 5432,
+    "database": "drizzledb",
+    "username": "ccallado",
+    "password": "evaxevax"
+  }
+}

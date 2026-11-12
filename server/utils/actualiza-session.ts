@@ -91,6 +91,7 @@ export const actualizaSession = async (event: H3Event) => {
     user: {
       ...session.user, // 2. Propagamos los datos fijos del usuario
       id: currentUser.id ?? 0,
+      sessionId: currentUser.sessionId!,
       name: currentUser.name ?? (currentUser.email ?? 'usuario').split('@')[0],
       email: currentUser.email ?? '',
       nombre: currentUser.nombre ?? '',

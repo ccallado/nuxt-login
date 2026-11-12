@@ -1,27 +1,28 @@
 <script setup lang="ts">
-import { onMounted, onUnmounted, ref } from 'vue'
+import { onMounted, onUnmounted } from 'vue'
+import { getApiErrorMessage } from '~/utils/api-error-message'
+
+interface SessionListItem {
+  sesionId: string
+  dispositivo: string
+  direccionIp: string
+  sesionCreadaEn: number
+  sesionModificadaA: number
+  usuarioEmail: string
+}
 
 const config = useRuntimeConfig()
-// console.log({ intervalo: config.public.intervaloTiempoSesiones })
+const { user, clear: clearSession } = useUserSession()
 
-// Inyectamos la sesión del cliente para contrastar cuál es la activa
-const { user } = useUserSession()
-
-// 2. Disparador numérico para resetear la caché
-const triggerRef = ref(0)
-
-// Consumimos el endpoint que creamos en el paso anterior
-const { data: list, refresh } = await useAsyncData(
-  'sessions-list-data',
-  () => $fetch<any[]>('/api/auth/sessions'),
+const { data: list, refresh, error, pending } = await useAsyncData<SessionListItem[]>(
+  `sessions-list-${user.value?.sessionId ?? 'unknown'}`,
+  () => $fetch<SessionListItem[]>('/api/auth/sessions'),
   {
-    watch: [triggerRef],
     lazy: true,
-    default: () => [] // Evita que 'list' sea null al arrancar
+    default: () => []
   }
 )
 
-// Función para revocar accesos
 async function closeSession(id: string) {
   if (!id) return
   try {
@@ -29,38 +30,36 @@ async function closeSession(id: string) {
       method: 'DELETE',
       body: { targetSessionId: id }
     })
-    triggerRef.value++
+    await refresh()
   } catch (err) {
     console.error('Error al revocar la sesión:', err)
   }
 }
 
-// Control del temporizador
-let refreshInterval: any = null
+let refreshInterval: ReturnType<typeof setInterval> | null = null
 
-onMounted(async () => {
-  // Disparamos un refresco manual inicial para asegurar que la lista cargue al milisegundo
-  await refresh()
-  // console.log('🏁 [SESSIONS] Componente montado con éxito en el cliente. Activando temporizador...')
-
-  // 👑 EL RELOJ DE 15 SEGUNDOS INEXTINGUIBLE:
-  // Incrementamos el trigger de forma atómica. Esto forzará el repintado en pantalla sí o sí.
-  // console.log({ intervalo: config.public.intervaloTiempoSesiones })
+onMounted(() => {
   refreshInterval = setInterval(() => {
-    triggerRef.value++
-    // Imprime un número incremental para que veas en la consola que avanza
-    // console.log(`⏰ [SESSIONS] Ciclo ejecutado con éxito. Vuelta número: ${triggerRef.value}`)
+    void refresh()
   }, config.public.intervaloTiempoSesiones)
-  // }, 15000)
 })
 
-// Limpieza estricta de memoria al cambiar de pestaña
 onUnmounted(() => {
   if (refreshInterval) {
     clearInterval(refreshInterval)
-    // console.log('🧹 [SESSIONS] Temporizador destruido limpiamente.')
   }
 })
+
+const listErrorMessage = computed(() => error.value
+  ? error.value.statusCode === 401
+    ? 'Esta sesión ya no está activa. Inicia sesión de nuevo para volver a registrarla.'
+    : getApiErrorMessage(error.value, 'No se pudieron cargar las sesiones.')
+  : '')
+
+async function loginAgain() {
+  await clearSession()
+  await navigateTo('/login')
+}
 </script>
 
 <template>
@@ -117,8 +116,29 @@ onUnmounted(() => {
         />
       </div>
       <!-- Estado visual si no hay sesiones vivas en el array -->
-      <div v-if="!(list || []).length" class="p-8 text-center text-sm text-neutral-400 italic">
-        Buscando dispositivos activos en PostgreSQL...
+      <div
+        v-if="pending"
+        class="p-8 text-center text-sm text-neutral-400 italic"
+      >
+        Cargando sesiones activas...
+      </div>
+      <div
+        v-else-if="listErrorMessage"
+        class="flex flex-col items-center gap-3 p-8 text-center text-sm text-error"
+      >
+        {{ listErrorMessage }}
+        <UButton
+          v-if="error?.statusCode === 401"
+          label="Iniciar sesión de nuevo"
+          color="primary"
+          @click="loginAgain"
+        />
+      </div>
+      <div
+        v-else-if="!(list || []).length"
+        class="p-8 text-center text-sm text-neutral-400 italic"
+      >
+        No hay sesiones abiertas.
       </div>
     </div>
   </div>

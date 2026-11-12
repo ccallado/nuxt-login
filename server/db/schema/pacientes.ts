@@ -6,7 +6,7 @@ export const pacientes = pgTable('pacientes', {
   id: serial('id').primaryKey(),
   nombre: text('nombre').notNull(),
   edad: integer('edad'),
-  Direccion: text('Direccion')
+  Direccion: text('direccion')
 })
 
 // Esquemas de Validación Automáticos con Zod

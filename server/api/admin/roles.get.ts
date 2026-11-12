@@ -35,7 +35,7 @@ export default defineEventHandler(async (event) => {
       })
     }
     return acc
-  }, [] as { id: number, email: string, roles: string[] }[])
+  }, [] as { id: number, email: string, avatar: string | null, roles: string[] }[])
 
   return {
     roles: rolesList,

@@ -9,24 +9,26 @@ const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
 // Tablas propias del núcleo de la aplicación que jamás deben poder editarse/eliminarse desde este panel
 const PROTECTED_TABLES = new Set([
-  'users',
+  '_hub_migrations',
   'account',
-  'sap_objects_master',
-  'sap_object_fields',
   'master_roles',
-  'users_to_roles',
-  'user_sessions',
   'navigation_menu',
   'pages',
-  '_hub_migrations'
+  'sap_object_fields',
+  'sap_objects_master',
+  'user_sessions',
+  'users',
+  'users_to_roles'
 ])
 
-type ColumnType = 'text' | 'integer' | 'boolean' | 'timestamp'
+type ColumnType = 'text' | 'integer' | 'boolean' | 'timestamp' | 'foreignkey'
 
 interface ColumnDef {
-  name: string
-  type: ColumnType
-  notNull?: boolean
+  name: string,
+  type: ColumnType,
+  notNull?: boolean,
+  references?: { table: string, column: string },
+  displayField?: string
 }
 
 function assertValidIdentifier(name: string, label = 'identificador') {
@@ -38,7 +40,8 @@ function assertValidIdentifier(name: string, label = 'identificador') {
 function sqlColumnType(type: ColumnType) {
   switch (type) {
     case 'text': return 'TEXT'
-    case 'integer': return 'INTEGER'
+    case 'integer':
+    case 'foreignkey': return 'INTEGER'
     case 'boolean': return 'BOOLEAN'
     case 'timestamp': return 'TIMESTAMP'
     default: throw createError({ statusCode: 400, message: `Tipo de columna no soportado: ${type}` })
@@ -49,7 +52,8 @@ function sqlColumnType(type: ColumnType) {
 function sqlDefaultFor(type: ColumnType) {
   switch (type) {
     case 'text': return `DEFAULT ''`
-    case 'integer': return `DEFAULT 0`
+    case 'integer':
+    case 'foreignkey': return `DEFAULT 0`
     case 'boolean': return `DEFAULT FALSE`
     case 'timestamp': return `DEFAULT NOW()`
     default: return ''
@@ -70,7 +74,7 @@ export default defineEventHandler(async (event) => {
           AND table_type = 'BASE TABLE'
         ORDER BY table_name ASC
       `))
-      const tableNames = ((tablesResult as any).rows || tablesResult || []).map((r: any) => r.table_name as string)
+      const tableNames = (tablesResult as unknown as { table_name: string }[]).map(r => r.table_name)
 
       if (tableNames.length === 0) return []
 
@@ -94,18 +98,54 @@ export default defineEventHandler(async (event) => {
       `))
       const pkRows = (pkResult as any).rows || pkResult || []
 
+      // Consultar foreign keys existentes
+      const fkResult = await db.execute(sql.raw(`
+        SELECT
+          tc.table_name,
+          kcu.column_name,
+          ccu.table_name AS foreign_table_name,
+          ccu.column_name AS foreign_column_name
+        FROM information_schema.table_constraints tc
+        JOIN information_schema.key_column_usage kcu
+          ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+        JOIN information_schema.constraint_column_usage ccu
+          ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema
+        WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
+          AND tc.table_name IN (${inList})
+      `))
+      const fkRows = (fkResult as any).rows || fkResult || []
+
+      // Consultar displayField desde comentarios de columna (pg_catalog.col_description)
+      // Usa la OID de pg_class y se une por nombre + esquema para evitar ambigüedad
+      const commentResult = await db.execute(sql.raw(`
+        SELECT c.table_name, c.column_name, pg_catalog.col_description(cl.oid, c.ordinal_position) AS comment
+        FROM information_schema.columns c
+        JOIN pg_catalog.pg_class cl ON cl.relname = c.table_name
+        JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
+        WHERE c.table_schema = 'public' AND c.table_name IN (${inList})
+          AND ns.nspname = 'public'
+      `))
+      const commentRows = (commentResult as any).rows || commentResult || []
+
       return tableNames.map((tableName: string) => ({
         tableName,
         isProtected: PROTECTED_TABLES.has(tableName),
         columns: columnRows
           .filter((c: any) => c.table_name === tableName)
-          .map((c: any) => ({
-            name: c.column_name,
-            dataType: c.data_type,
-            notNull: c.is_nullable === 'NO',
-            hasDefault: c.column_default !== null,
-            isPrimaryKey: pkRows.some((p: any) => p.table_name === tableName && p.column_name === c.column_name)
-          }))
+          .map((c: any) => {
+            const fkInfo = fkRows.find((f: any) => f.table_name === tableName && f.column_name === c.column_name)
+            const comment = commentRows.find((r: any) => r.table_name === tableName && r.column_name === c.column_name)
+            return {
+              name: c.column_name,
+              dataType: c.data_type,
+              type: fkInfo ? 'foreignkey' : c.data_type,
+              notNull: c.is_nullable === 'NO',
+              hasDefault: c.column_default !== null,
+              isPrimaryKey: pkRows.some((p: any) => p.table_name === tableName && p.column_name === c.column_name),
+              references: fkInfo ? { table: fkInfo.foreign_table_name, column: fkInfo.foreign_column_name } : undefined,
+              displayField: comment?.comment || ''
+            }
+          })
       }))
     } catch (error: any) {
       console.error('❌ Error al listar tablas de PostgreSQL:', error.message)
@@ -125,16 +165,37 @@ export default defineEventHandler(async (event) => {
     assertValidIdentifier(tableName, 'nombre de tabla')
 
     const columnDefinitions = [`"id" SERIAL PRIMARY KEY`]
+    const foreignKeyDefinitions: string[] = []
+    const commentStatements: string[] = []
     for (const col of columns) {
       if (col.name === 'id' || !col.name) continue
       assertValidIdentifier(col.name, 'nombre de columna')
       let line = `"${col.name}" ${sqlColumnType(col.type)}`
       if (col.notNull) line += ` NOT NULL ${sqlDefaultFor(col.type)}`
       columnDefinitions.push(line)
+      // 👑 FOREIGN KEY: Si la columna tiene una referencia, la añadimos a la lista de FK
+      if (col.references?.table && col.references?.column) {
+        foreignKeyDefinitions.push(
+          `FOREIGN KEY ("${col.name}") REFERENCES "${col.references.table}"("${col.references.column}")`
+        )
+      }
+      // 👑 DISPLAY FIELD: Persistir el campo de visualización como comentario de columna
+      if (col.displayField) {
+        commentStatements.push(`COMMENT ON COLUMN "${tableName}"."${col.name}" IS '${col.displayField}'`)
+      }
+    }
+
+    // Añadir las foreign key definitions después de las columnas
+    if (foreignKeyDefinitions.length > 0) {
+      columnDefinitions.push(...foreignKeyDefinitions)
     }
 
     try {
       await db.execute(sql.raw(`CREATE TABLE "${tableName}" (${columnDefinitions.join(', ')})`))
+      // Persistir comentarios de displayField
+      for (const stmt of commentStatements) {
+        await db.execute(sql.raw(stmt))
+      }
       return { success: true, message: `Tabla "${tableName}" creada con éxito en PostgreSQL.` }
     } catch (error: any) {
       console.error('❌ Error al crear la tabla:', error.message)
@@ -163,18 +224,44 @@ export default defineEventHandler(async (event) => {
     }
 
     try {
+      const columnDefinitions: string[] = []
+      const foreignKeyDefinitions: string[] = []
+      const commentStatements: string[] = []
       for (const col of addColumns) {
         if (!col.name || col.name === 'id') continue
         assertValidIdentifier(col.name, 'nombre de columna')
         let line = `ADD COLUMN "${col.name}" ${sqlColumnType(col.type)}`
         if (col.notNull) line += ` NOT NULL ${sqlDefaultFor(col.type)}`
-        await db.execute(sql.raw(`ALTER TABLE "${tableName}" ${line}`))
+        columnDefinitions.push(line)
+        // 👑 Foreign Key: Si la columna tiene una referencia, la añadimos a la lista de FK
+        if (col.references?.table && col.references?.column) {
+          foreignKeyDefinitions.push(
+            `ADD CONSTRAINT "fk_${tableName}_${col.name}" FOREIGN KEY ("${col.name}") REFERENCES "${col.references.table}"("${col.references.column}")`
+          )
+        }
+        // 👑 DISPLAY FIELD: Persistir el campo de visualización como comentario de columna
+        if (col.displayField) {
+          commentStatements.push(`COMMENT ON COLUMN "${tableName}"."${col.name}" IS '${col.displayField}'`)
+        }
       }
 
       for (const colName of dropColumns) {
         if (!colName || colName === 'id') continue
         assertValidIdentifier(colName, 'nombre de columna')
         await db.execute(sql.raw(`ALTER TABLE "${tableName}" DROP COLUMN "${colName}"`))
+      }
+
+      // Ejecutar las definiciones de columnas
+      if (columnDefinitions.length > 0) {
+        await db.execute(sql.raw(`ALTER TABLE "${tableName}" ${columnDefinitions.join(', ')}`))
+      }
+      // Ejecutar las definiciones de foreign keys
+      for (const fk of foreignKeyDefinitions) {
+        await db.execute(sql.raw(`ALTER TABLE "${tableName}" ${fk}`))
+      }
+      // Persistir comentarios de displayField
+      for (const stmt of commentStatements) {
+        await db.execute(sql.raw(stmt))
       }
 
       return { success: true, message: `Tabla "${tableName}" actualizada con éxito.` }

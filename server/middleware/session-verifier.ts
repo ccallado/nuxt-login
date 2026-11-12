@@ -1,26 +1,53 @@
-import { eq } from 'drizzle-orm'
+import { and, eq, gt, sql } from 'drizzle-orm'
 import { userSessions } from '#server/db/schema'
 
+const publicAuthPaths = new Set([
+  '/login',
+  '/register',
+  '/api/user/login',
+  '/api/user/register',
+  '/api/user/forgot-password',
+  '/api/user/verify-email',
+  '/api/user/verify-token',
+  '/api/user/update-new-password',
+  '/api/auth/google',
+  '/api/auth/github',
+  '/api/auth/sync-check',
+  '/api/_auth/session',
+  '/api/admin/sessions-count',
+  '/api/send-mail-ethereal'
+])
+
 export default defineEventHandler(async (event) => {
-  // Ignoramos rutas de autenticación básicas para evitar bucles infinitos
-  if (event.path.startsWith('/api/auth/login') || event.path.startsWith('/auth/')) return
+  const isPublicAuthPath = publicAuthPaths.has(event.path) || event.path.startsWith('/auth/')
+  const config = useRuntimeConfig(event)
 
   const session = await getUserSession(event)
 
   if (session?.user?.sessionId) {
-    // Buscamos si el ID de la cookie sigue activo en la tabla de Postgres
+    // Una sesión solo sigue activa si hubo actividad real dentro del intervalo permitido.
     const activeSession = await db
-      .select()
+      .select({ id: userSessions.id })
       .from(userSessions)
-      .where(eq(userSessions.id, session.user.sessionId))
+      .where(and(
+        eq(userSessions.id, session.user.sessionId),
+        gt(
+          userSessions.modifiedAt,
+          sql`NOW() - CAST(${config.public.intervaloSesionesInactivas} AS interval)`
+        )
+      ))
       .limit(1)
 
-    // 💥 Si no se encuentra en base de datos, significa que fue revocada remotamente
+    // Si no aparece, fue revocada o superó el tiempo de inactividad permitido.
     if (activeSession.length === 0) {
-      await clearUserSession(event) // Limpiamos la cookie
+      await db.delete(userSessions).where(eq(userSessions.id, session.user.sessionId))
+      await clearUserSession(event)
+
+      if (isPublicAuthPath) return
+
       throw createError({
         statusCode: 401,
-        message: 'Tu sesión ha sido cerrada remotamente por el administrador o usuario.'
+        statusMessage: 'Tu sesión fue cerrada. Inicia sesión de nuevo.'
       })
     }
   }

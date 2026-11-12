@@ -10,11 +10,11 @@
       class="bg-elevated/25"
       :ui="{ footer: 'lg:border-t lg:border-default' }"
     >
-      <template #header="{ collapsed }">
+      <template #header>
         <TeamsMenu :collapsed="collapsed" />
       </template>
 
-      <template #default="{ collapsed }">
+      <template #default>
         <UDashboardSearchButton
           :collapsed="collapsed"
           class="bg-transparent ring-default"
@@ -41,7 +41,7 @@
         />
       </template>
 
-      <template #footer="{ collapsed }">
+      <template #footer>
         <UserMenu :collapsed="collapsed" />
       </template>
     </UDashboardSidebar>
@@ -61,7 +61,7 @@ import { useRoute } from 'vue-router'
 import { useSAPAuth } from '~/composables/useSAPAuth'
 
 const config = useRuntimeConfig()
-const totalSesionesVivas = ref(0)
+const totalSesionesVivas = ref<number>()
 
 // Función que consulta el contador rápido
 const fetchSessionsCount = async () => {
@@ -71,23 +71,33 @@ const fetchSessionsCount = async () => {
       totalSesionesVivas.value = res.total
     }
   } catch {
+    totalSesionesVivas.value = undefined
     console.warn('No se pudo actualizar el conteo de sesiones')
   }
 }
 
 let intervalId: ReturnType<typeof setInterval> | null = null
+let isRefreshingSessions = false
 
 onMounted(() => {
-  // 1. Limpieza preventiva: Si por un re-renderizado ya existía un reloj activo, lo destruimos
   if (intervalId) clearInterval(intervalId)
 
-  // 2. Primer disparo inmediato al entrar para que el Badge no salga vacío
-  fetchSessionsCount()
+  const refreshSessions = async () => {
+    if (isRefreshingSessions) return
 
-  // 3. 👑 EL RELOJ CONTROLADO: Ejecuta la consulta exclusivamente cada 15 segundos
-  // console.log({intervaloTiempoSesiones: config.public.intervaloTiempoSesiones})
-  intervalId = setInterval(fetchSessionsCount, config.public.intervaloTiempoSesiones)
-  // intervalId = setInterval(fetchSessionsCount, 15000)
+    isRefreshingSessions = true
+    try {
+      await fetchSessionsCount()
+    } finally {
+      isRefreshingSessions = false
+    }
+  }
+
+  void refreshSessions()
+
+  intervalId = setInterval(() => {
+    void refreshSessions()
+  }, config.public.intervaloTiempoSesiones)
 })
 
 onUnmounted(() => {
@@ -149,13 +159,16 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
     }
 
     // 👑 CORRECCIÓN 3: Pasamos 'badge' explícitamente para asegurar que Nuxt UI v3 lo renderice
-    const isSessionItem =
-      item.to?.toString().toLowerCase().includes('sesion') ||
-      item.label?.toLowerCase().includes('sesion')
+    const isSessionItem
+      = item.to?.toString().toLowerCase().includes('sesion')
+        || item.label?.toLowerCase().includes('sesion')
+
+    const isProfileItem = item.label?.toLowerCase().includes('perfil')
 
     const processedItem: NavigationMenuItem = {
       ...item,
       badge: isSessionItem ? totalSesionesVivas.value : item.badge,
+      exact: isProfileItem ? true : undefined,
       onSelect: () => {
         open.value = false
       }
@@ -199,7 +212,7 @@ const groups = computed(() => [{
   items: [{
     id: 'source',
     label: 'View page source',
-    icon: 'i-simple-icons-github',
+    icon: 'i-lucide-github',
     to: `https://github.com/blob/main/app/pages${route.path === '/' ? '/index' : route.path}.vue`,
     target: '_blank'
   }]

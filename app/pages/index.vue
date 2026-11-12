@@ -1,10 +1,10 @@
 <script setup lang="ts">
 definePageMeta({
   // middleware: ['authenticated'],
-  layout: 'dashboard-layout'
-  // autobj: ['PROPIEDADES'],
-  // autact: ['01'],
-  // autvar: ['']
+  layout: 'dashboard-layout',
+  autobj: ['USUARIO'],
+  autact: ['01'],
+  autvar: ['']
 })
 </script>
 
@@ -14,9 +14,10 @@ definePageMeta({
     :ui="{ body: 'lg:py-12' }"
   >
     <template #header>
-      <UDashboardNavbar title="Página de inicio">
-        <template #leading>
+      <UDashboardNavbar>
+        <template #left>
           <UDashboardSidebarCollapse />
+          <AppBreadcrumb current-label="Página Inicial" />
         </template>
       </UDashboardNavbar>
     </template>
@@ -37,7 +38,7 @@ definePageMeta({
               label: 'Use this template',
               to: 'https://github.com/nuxt-ui-templates/starter',
               target: '_blank',
-              icon: 'i-simple-icons-github',
+              icon: 'i-lucide-github',
               size: 'xl',
               color: 'neutral',
               variant: 'subtle'
@@ -65,7 +66,7 @@ definePageMeta({
               title: '100+ components included',
               description: 'Access Nuxt UI\'s comprehensive component library. From forms to navigation, everything is accessible, responsive, and customizable.'
             }, {
-              icon: 'i-lucide-code-2',
+              icon: 'i-lucide-code',
               title: 'Developer experience first',
               description: 'Auto-imports, hot module replacement, and TypeScript support. Write less boilerplate and ship more features.'
             }, {
@@ -90,7 +91,7 @@ definePageMeta({
                 label: 'View on GitHub',
                 to: 'https://github.com/nuxt-ui-templates/starter',
                 target: '_blank',
-                icon: 'i-simple-icons-github',
+                icon: 'i-lucide-github',
                 color: 'neutral',
                 variant: 'outline'
               }]"

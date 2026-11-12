@@ -24,13 +24,13 @@ export default defineEventHandler(async (event) => {
       WHERE table_schema = 'public' AND table_name = '${targetTable}'
     `))
 
-    const dbColumns = (columnLookup.rows || columnLookup || []).map((c: any) => c.column_name)
+    const dbColumns = columnLookup.map((c: any) => c.column_name)
 
     // Filtramos los valores nulos o vacíos que nos mande el frontend
     const activeEntries = Object.entries(body).filter(([key, val]) => {
       // 👑 CORRECCIÓN 2: Excluimos la columna clave primaria 'id' de la inserción o actualización directa.
       // Así evitamos violaciones de unicidad accidentales en Postgres.
-      if (key === 'id' || key === 'createdAt' || key === 'modifiedAt' || key === 'datos_dinamicos') return false
+      if (key === 'id' || key === 'createdAt' || key === 'modifiedAt' || key === 'modified_at' || key === 'datos_dinamicos') return false
       return val !== '' && val !== null && val !== undefined
     })
 
@@ -57,6 +57,7 @@ export default defineEventHandler(async (event) => {
     }
 
     const finalEntries = Object.entries(registroEstatico)
+    const modifiedAtColumn = ['modifiedAt', 'modified_at'].find(column => dbColumns.includes(column))
 
     // Helper interno para formatear valores con seguridad SQL
     const formatSqlValue = (key: string, val: any) => {
@@ -73,16 +74,18 @@ export default defineEventHandler(async (event) => {
 
     // 👑 CORRECCIÓN 3: El conmutador ahora evalúa el string targetId de forma alfanumérica impecable
     if (method === 'PUT' && targetId) {
-      // MODO EDICIÓN: Si solo se modifican campos dinámicos (finalEntries vacío),
-      // forzamos al menos la actualización del modifiedAt y el saco JSONB
-      let setClause = finalEntries.map(([key, val]) => `"${key}" = ${formatSqlValue(key, val)}`).join(', ')
+      // MODO EDICIÓN: actualizamos los campos recibidos y modifiedAt si la tabla lo define.
+      const setParts = finalEntries.map(([key, val]) => `"${key}" = ${formatSqlValue(key, val)}`)
+      if (modifiedAtColumn) {
+        setParts.push(`"${modifiedAtColumn}" = NOW()`)
+      }
 
-      // Si hay columnas estáticas modificadas agregamos la coma, si no, inicializamos limpio
-      if (setClause) setClause += ', '
+      if (setParts.length === 0) {
+        throw createError({ statusCode: 400, message: 'No hay columnas válidas para actualizar.' })
+      }
 
-      // 👑 CORRECCIÓN 2: modifiedAt se escribe ÚNICA Y EXCLUSIVAMENTE una vez aquí de forma nativa
-      rawQuery = `UPDATE "${targetTable}" SET ${setClause} "modifiedAt" = NOW() WHERE "id" = '${targetId}' RETURNING *`
-      console.log(`📝 [SQL UPDATE] Modificando fila UUID [${targetId}] en la tabla ${targetTable}`)
+      rawQuery = `UPDATE "${targetTable}" SET ${setParts.join(', ')} WHERE "id" = '${targetId}' RETURNING *`
+      console.log(`📝 [SQL UPDATE] Modificando fila [${targetId}] en la tabla ${targetTable}`)
     } else {
       // MODO INSERCIÓN LIMPIO
       if (finalEntries.length === 0) throw createError({ statusCode: 400, message: 'No hay columnas válidas para insertar.' })
@@ -99,10 +102,11 @@ export default defineEventHandler(async (event) => {
     return {
       success: true,
       message: method === 'PUT' ? '¡Registro actualizado con éxito!' : '¡Registro insertado con éxito!',
-      data: insertedResult.rows || insertedResult
+      data: insertedResult
     }
 
   } catch (error: any) {
+    if (error?.statusCode && error.statusCode < 500) throw error
     console.error('❌ Error crítico en Drizzle POST/PUT Form Inteligente:', error.message)
     throw createError({
       statusCode: 500,

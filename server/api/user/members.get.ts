@@ -24,7 +24,7 @@ export default eventHandler(async (event) => {
   return userss.map(user => ({
     name: user.name,
     username: user.nombre,
-    role: user.role,
+    role: 'member' as const,
     avatar: user.avatar
   }))
 })

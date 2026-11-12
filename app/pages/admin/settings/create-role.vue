@@ -26,7 +26,7 @@
           to="/admin/settings/roles"
           color="neutral"
           variant="ghost"
-          icon="i-heroicons-arrow-left"
+          icon="i-lucide-arrow-left"
           label="Volver a Roles"
         />
       </div>
@@ -40,7 +40,7 @@
         class="p-10 text-center text-gray-400"
       >
         <UIcon
-          name="i-heroicons-arrow-path"
+          name="i-lucide-loader-circle"
           class="animate-spin w-6 h-6 mx-auto mb-2 text-primary"
         />
         <p class="text-xs">
@@ -97,7 +97,7 @@
               <UButton
                 color="error"
                 variant="ghost"
-                icon="i-heroicons-trash"
+                icon="i-lucide-trash"
                 size="xs"
                 :disabled="state.authorizations.length === 1"
                 @click="removeAuthorizationObject(Number(index))"
@@ -161,14 +161,14 @@
             type="button"
             color="primary"
             variant="soft"
-            icon="i-heroicons-plus"
+            icon="i-lucide-plus"
             label="Añadir Objeto de Autorización"
             @click="addAuthorizationObject"
           />
           <UButton
             type="submit"
             color="primary"
-            icon="i-heroicons-check-circle"
+            icon="i-lucide-circle-check"
             :loading="isSubmitting"
             label="Guardar Rol Maestro en Base de Datos"
           />
@@ -181,7 +181,7 @@
         class="p-10 text-center border border-dashed border-gray-300 dark:border-gray-700 rounded-2xl text-gray-400"
       >
         <UIcon
-          name="i-heroicons-exclamation-triangle"
+          name="i-lucide-triangle-alert"
           class="w-8 h-8 mx-auto mb-2 text-warning"
         />
         <p

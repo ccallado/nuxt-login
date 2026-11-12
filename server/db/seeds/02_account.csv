@@ -1,0 +1,4 @@
+"id","user_id","provider","providerAccountId","emailVerified"
+"1","1","email","ADMIN","true"
+"2","2","email","ccallado@hotmail.com","true"
+"3","3","google","ccallado2005@gmail.com","true"

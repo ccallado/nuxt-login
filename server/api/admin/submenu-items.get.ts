@@ -6,7 +6,7 @@ export default defineEventHandler(async (event) => {
   setHeader(event, 'Content-Type', 'application/json')
 
   const query = getQuery(event)
-  let currentPath = query.path as string
+  const currentPath = query.path as string
 
   if (!currentPath) {
     return [[], []]
@@ -15,14 +15,34 @@ export default defineEventHandler(async (event) => {
   // Función interna para descargar tanto las pestañas principales como sus subelementos (hijos)
   async function fetchMenuTree(path: string) {
     // 1. Localizamos primero el ID del menú raíz (ej: '/admin/settings')
-    const parentLookup = await db.execute(sql.raw(`
-      SELECT id FROM "navigation_menu" WHERE direccion = '${path}' LIMIT 1
-    `))
-    // console.log({ parentLookup })
-    const parentRows = parentLookup.rows || parentLookup || []
-    if (parentRows.length === 0) return []
+    const parentLookup = await db.execute(sql`
+      WITH RECURSIVE ancestors (id, parent_id, depth, visited) AS (
+        SELECT menu.id, menu.parent_id, 0, ARRAY[menu.id]
+        FROM "navigation_menu" AS menu
+        WHERE menu.direccion = ${path}
 
-    const rootId = parentRows[0].id
+        UNION ALL
+
+        SELECT parent.id, parent.parent_id, ancestors.depth + 1, ancestors.visited || parent.id
+        FROM "navigation_menu" AS parent
+        JOIN ancestors ON parent.id = ancestors.parent_id
+        WHERE NOT parent.id = ANY(ancestors.visited)
+      )
+      SELECT ancestor.id
+      FROM ancestors AS ancestor
+      WHERE EXISTS (
+        SELECT 1
+        FROM "navigation_menu" AS child
+        WHERE child.parent_id = ancestor.id
+      )
+      ORDER BY ancestor.depth ASC, ancestor.id ASC
+      LIMIT 1
+    `)
+    // console.log({ path })
+    // console.log({ parentLookup })
+    const parentRows = parentLookup
+    const rootId = Number(parentRows[0]?.id)
+    if (!Number.isFinite(rootId)) return []
 
     // 2. CONSULTA EN CASCADA COMPLETA:
     // Seleccionamos las pestañas que cuelgan del nodo raíz O que cuelgan de un hijo del nodo raíz
@@ -35,22 +55,19 @@ export default defineEventHandler(async (event) => {
       ORDER BY display_order ASC
     `))
 
-    return result.rows || result || []
+    return result
   }
   try {
-    // Intentamos la descarga con la URL actual
-    let rawItems = await fetchMenuTree(currentPath)
+    let lookupPath = currentPath.replace(/\/+$/, '')
+    let rawItems: any[] = []
 
-    // Mecanismo de herencia preventivo si estamos dentro de una subruta
-    if (rawItems.length === 0 && currentPath.includes('/')) {
-      console.log(`⚠️ URL '${currentPath}' sin submenús. Activando fallback a ruta padre...`)
+    while (lookupPath) {
+      rawItems = await fetchMenuTree(lookupPath)
+      if (rawItems.length > 0) break
 
-      const lastSlashIdx = currentPath.lastIndexOf('/')
-      const parentPath = currentPath.substring(0, lastSlashIdx)
-
-      console.log(`🔍 [FALLBACK] Reintentando árbol jerárquico con path base: '${parentPath}'`)
-
-      rawItems = await fetchMenuTree(parentPath)
+      const lastSlashIdx = lookupPath.lastIndexOf('/')
+      if (lastSlashIdx <= 0) break
+      lookupPath = lookupPath.substring(0, lastSlashIdx)
     }
 
     if (rawItems.length === 0) return [[], []]

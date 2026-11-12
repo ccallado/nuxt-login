@@ -1,17 +1,29 @@
-// server/api/admin/sessions-count.get.ts
-import { sql } from 'drizzle-orm'
-// import { db } from '../../database/db'
+import { eq, sql } from 'drizzle-orm'
+import { userSessions, users } from '#server/db/schema'
+import { cleanupInactiveSessions } from '~~/server/utils/cleanup-inactive-sessions'
 
 export default defineEventHandler(async (event) => {
-  setHeader(event, 'Content-Type', 'application/json')
+  const config = useRuntimeConfig(event)
+
   try {
-    // Reemplaza "sessions" por el nombre exacto de tu tabla de sesiones
-    const result = await db.execute(sql.raw(`SELECT COUNT(*)::int as total FROM "user_sessions"`))
-    const rows = result.rows || result || []
-    const total = rows[0]?.total ?? 0
-    return { total }
+    await cleanupInactiveSessions(config.public.intervaloSesionesInactivas)
+
+    const [result] = await db
+      .select({ total: sql<number>`count(*)::int` })
+      .from(userSessions)
+      .innerJoin(users, eq(userSessions.userId, users.id))
+
+    if (!result) {
+      throw new Error('La consulta de sesiones no devolvió resultados')
+    }
+
+    return { total: result.total }
   } catch (error) {
     console.error('❌ Error en conteo rápido de sesiones:', error)
-    return { total: 0 }
+    throw createError({
+      statusCode: 500,
+      statusMessage: 'No se pudo actualizar el conteo de sesiones',
+      cause: error
+    })
   }
 })

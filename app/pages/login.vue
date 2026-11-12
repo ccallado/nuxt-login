@@ -2,7 +2,7 @@
 import type { FormSubmitEvent, AuthFormField } from '@nuxt/ui'
 import { loginSchema } from '#shared/zod/login.schema'
 import type { LoginSchemaType } from '#shared/zod/login.schema'
-import type { NuxtError } from '#app'
+import { getApiErrorMessage } from '~/utils/api-error-message'
 
 definePageMeta({
   middleware: ['authenticated'],
@@ -18,9 +18,9 @@ const serverError = ref<string | undefined>(undefined)
 
 const fields: AuthFormField[] = [{
   name: 'email',
-  type: 'email',
-  label: 'Email',
-  placeholder: 'Introduce tu email',
+  type: 'text',
+  label: 'Email o usuario',
+  placeholder: 'Introduce tu email o ADMIN',
   required: true,
   defaultValue: 'ccallado@hotmail.com'
 }, {
@@ -38,14 +38,14 @@ const fields: AuthFormField[] = [{
 
 const providers = [{
   label: 'Google',
-  icon: 'i-simple-icons-google',
+  icon: 'i-lucide-globe',
   onClick: () => {
     window.location.href = '/api/auth/google'
     toast.add({ title: 'Google', description: 'Logeate con Google' })
   }
 }, {
   label: 'GitHub',
-  icon: 'i-simple-icons-github',
+  icon: 'i-lucide-github',
   onClick: () => {
     window.location.href = '/api/auth/github'
     toast.add({ title: 'GitHub', description: 'Logeate con GitHub' })
@@ -74,9 +74,11 @@ async function onSubmit(payload: FormSubmitEvent<LoginSchemaType>) {
     await refreshSession()
     await navigateTo('/')
   } catch (error) {
-    const err = error as NuxtError
-    // console.log(error)
-    toast.add({ title: 'Error', description: err.statusText, color: 'error' })
+    toast.add({
+      title: 'Error',
+      description: getApiErrorMessage(error, 'No se pudo iniciar sesión.'),
+      color: 'error'
+    })
   } finally {
     loading.value = false
   }

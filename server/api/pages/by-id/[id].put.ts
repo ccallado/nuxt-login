@@ -37,8 +37,7 @@ export default defineEventHandler(async (event) => {
         slug: validatedData.slug.replace(/^\/+|\/+$/g, ''), // Limpiar barras diagonales
         title: validatedData.title,
         meta: validatedData.meta || {},
-        content: validatedData.content, // Guarda el JSONB íntegro con availableColumns y tableName
-        modifiedAt: new Date() // Sincronizar la marca de tiempo de auditoría
+        content: validatedData.content // Guarda el JSONB íntegro con availableColumns y tableName
       })
       .where(eq(pages.id, id))
       .returning()

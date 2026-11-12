@@ -23,8 +23,8 @@ const { data, refresh } = await useFetch<{
 
 // Estructura de pestañas adaptada a Nuxt UI v3
 const tabs = [
-  { slot: 'table', label: 'Matriz de Roles Maestros', icon: 'i-heroicons-table-cells' },
-  { slot: 'assign', label: 'Asignación a Usuarios (SU01)', icon: 'i-heroicons-user-group' }
+  { slot: 'table', label: 'Matriz de Roles Maestros', icon: 'i-lucide-table-2' },
+  { slot: 'assign', label: 'Asignación a Usuarios (SU01)', icon: 'i-lucide-users-round' }
 ]
 
 // 2. Configuración de columnas utilizando la especificación de TanStack Table para Nuxt UI v3
@@ -157,13 +157,13 @@ const rolesConConteo = computed(() => {
               <UButton
                 to="/admin/settings/sap-objects"
                 color="primary"
-                icon="i-heroicons-pencil"
+                icon="i-lucide-pencil"
                 label="Mantener Objetos de Autorización"
               />
               <UButton
                 to="/admin/settings/create-role"
                 color="primary"
-                icon="i-heroicons-plus"
+                icon="i-lucide-plus"
                 label="Crear Nuevo Rol Maestro"
               />
             </div>
@@ -188,7 +188,7 @@ const rolesConConteo = computed(() => {
                 :to="`/admin/settings/roles/${row.original.name}`"
                 color="primary"
                 variant="ghost"
-                icon="i-heroicons-pencil-square"
+                icon="i-lucide-square-pen"
                 size="sm"
                 label="Modificar"
               />
@@ -237,7 +237,7 @@ const rolesConConteo = computed(() => {
                 <UButton
                   color="neutral"
                   variant="subtle"
-                  icon="i-heroicons-user-plus"
+                  icon="i-lucide-user-round-plus"
                   size="sm"
                   label="Asignar Roles"
                   @click="selectUserForEdit(user)"
@@ -255,7 +255,7 @@ const rolesConConteo = computed(() => {
               <div>
                 <h3 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
                   <UIcon
-                    name="i-heroicons-shield-check"
+                    name="i-lucide-shield-check"
                     class="text-primary"
                   />
                   Modificar Usuario
@@ -287,7 +287,7 @@ const rolesConConteo = computed(() => {
                 <UButton
                   color="primary"
                   class="flex-1 justify-center"
-                  icon="i-heroicons-document-check"
+                  icon="i-lucide-file-check-2"
                   :loading="isSavingAssignment"
                   label="Guardar SU01"
                   @click="saveUserRoles"
@@ -307,7 +307,7 @@ const rolesConConteo = computed(() => {
               class="p-8 border border-dashed border-gray-300 dark:border-gray-700 rounded-2xl text-center text-gray-400 dark:text-gray-500"
             >
               <UIcon
-                name="i-heroicons-user"
+                name="i-lucide-user-round"
                 class="w-8 h-8 mx-auto mb-2 opacity-50"
               />
               <p

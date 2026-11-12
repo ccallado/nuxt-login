@@ -3,7 +3,7 @@ definePageMeta({
   middleware: ['authenticated'],
   layout: 'dashboard-layout',
   autobj: ['ADMIN'],
-  autact: ['*'],
+  autact: ['01'],
   autvar: {}
 })
 </script>
@@ -14,9 +14,10 @@ definePageMeta({
     :ui="{ body: 'lg:py-12' }"
   >
     <template #header>
-      <UDashboardNavbar title="User">
-        <template #leading>
+      <UDashboardNavbar>
+        <template #left>
           <UDashboardSidebarCollapse />
+          <AppBreadcrumb current-label="Usuario" />
         </template>
       </UDashboardNavbar>
     </template>

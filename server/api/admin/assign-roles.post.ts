@@ -2,7 +2,6 @@
 import { usersToRoles, users } from '#server/db/schema'
 import { eq, sql } from 'drizzle-orm'
 import { z } from 'zod'
-import type { PgTransaction } from 'drizzle-orm/pg-core'
 
 const assignSchema = z.object({
   userId: z.number(),
@@ -14,8 +13,7 @@ export default defineEventHandler(async (event) => {
   const { userId, roles } = assignSchema.parse(body)
 
   // Transacción controlada para asegurar la consistencia atómica
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  await db.transaction(async (tx: PgTransaction<any, any>) => {
+  await db.transaction(async (tx) => {
     // 1. Borrar de forma limpia los roles anteriores de este usuario en la tabla intermedia
     await tx.delete(usersToRoles).where(eq(usersToRoles.userId, userId))
 

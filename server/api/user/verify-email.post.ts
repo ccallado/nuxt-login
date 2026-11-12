@@ -1,7 +1,7 @@
 import z from 'zod'
 import jwt from 'jsonwebtoken'
 import { eq } from 'drizzle-orm'
-import { users } from '#server/db/schema'
+import { users, userSessions } from '#server/db/schema'
 import { account } from 'hub:db:schema'
 
 export default defineEventHandler(async (event) => {
@@ -16,6 +16,9 @@ export default defineEventHandler(async (event) => {
   try {
     // Verificar y decodificar el token JWT
     const decoded = jwt.verify(token, config.secretJwtKey)
+    if (typeof decoded === 'string' || typeof decoded.email !== 'string') {
+      throw createError({ statusCode: 400, message: 'Invalid or expired token' })
+    }
 
     // Modificación de usuario
     await db.update(users).set({
@@ -28,7 +31,8 @@ export default defineEventHandler(async (event) => {
 
     const user = await db.select().from(users).where(eq(users.email, decoded.email)).limit(1)
 
-    if (user.length === 0) {
+    const verifiedUser = user[0]
+    if (!verifiedUser) {
       throw createError({
         statusCode: 400,
         message: 'No existe el usuario'
@@ -37,20 +41,32 @@ export default defineEventHandler(async (event) => {
 
     // console.log({ user })
 
-    const { sesion } = await setUserSession(event, {
+    const sessionId = crypto.randomUUID()
+    await db.insert(userSessions).values({
+      id: sessionId,
+      userId: verifiedUser.id,
+      device: getHeader(event, 'user-agent') || 'Dispositivo Desconocido',
+      ipAddress: getHeader(event, 'x-forwarded-for') || event.node.req.socket.remoteAddress || '127.0.0.1'
+    })
+
+    await setUserSession(event, {
       user: {
-        name: user[0].name || user[0].email.split('@')[0],
-        email: user[0].email,
-        nombre: user[0].nombre,
-        avatar: user[0].avatar,
-        bio: user[0].bio || ''
+        id: verifiedUser.id,
+        sessionId,
+        name: verifiedUser.name || verifiedUser.email.split('@')[0] || 'usuario',
+        email: verifiedUser.email,
+        nombre: verifiedUser.nombre,
+        avatar: verifiedUser.avatar ?? '',
+        bio: verifiedUser.bio || '',
+        authorizations: [],
+        sessionCreatedAt: new Date()
       },
       loggedInAt: Date.now()
     })
 
     // console.log({ sesion })
     return {
-      mail: user[0].email
+      mail: verifiedUser.email
     }
   } catch (error) {
     throw createError({

@@ -24,7 +24,7 @@ export default eventHandler(async (event) => {
     const result = await db.transaction(async (tx) => {
       // 2. Alta de usuario tabla principal
       const [newUser] = await db.insert(users).values({
-        name: email.split('@')[0],
+        name: email.split('@')[0] || 'usuario',
         email: email,
         emailVerified: false,
         password: hashedPassword,
@@ -33,6 +33,9 @@ export default eventHandler(async (event) => {
         nombre: email.split('@')[0]
         // createdAt: new Date().getTime()
       }).returning({ insertedId: users.id })
+      if (!newUser) {
+        throw createError({ statusCode: 500, message: 'No se pudo crear el usuario.' })
+      }
       // 3. Inserta Account
       const [newAccount] = await tx.insert(account).values({
         userId: newUser.insertedId, // Aquí vinculamos ambas tablas

@@ -5,16 +5,16 @@ import { profileSchema } from '#shared/zod/profile.schema'
 export default defineEventHandler(async (event) => {
   const session = await getUserSession(event)
 
-  if (!session?.user?.email) {
+  if (!session?.user?.id) {
     throw createError({
       statusCode: 401,
       message: 'Unauthorized'
     })
   }
 
-  const { email, name, username, avatar, bio, role } = await readValidatedBody(event, profileSchema.parse)
+  const { email, name, username, avatar, bio } = await readValidatedBody(event, profileSchema.parse)
 
-  const user = await db.select().from(users).where(eq(users.email, session?.user?.email)).limit(1)
+  const user = await db.select().from(users).where(eq(users.id, session.user.id)).limit(1)
 
   if (user.length === 0) {
     throw createError({
@@ -31,16 +31,21 @@ export default defineEventHandler(async (event) => {
     avatar: avatar,
     bio: bio
     // createdAt: new Date().getTime()
-  }).where(eq(users.email, session?.user?.email)).returning()
+  }).where(eq(users.id, session.user.id)).returning()
+
+  const updatedUser = updateUser[0]
+  if (!updatedUser) {
+    throw createError({ statusCode: 500, message: 'No se pudo actualizar el usuario' })
+  }
 
   await setUserSession(event, {
     user: {
       ...session.user,
-      name: updateUser[0].name,
-      email: updateUser[0].email,
-      nombre: updateUser[0].nombre,
-      avatar: updateUser[0].avatar,
-      bio: updateUser[0].bio
+      name: updatedUser.name,
+      email: updatedUser.email,
+      nombre: updatedUser.nombre,
+      avatar: updatedUser.avatar,
+      bio: updatedUser.bio ?? ''
     },
     loggedInAt: Date.now()
   })

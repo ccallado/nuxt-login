@@ -1,8 +1,16 @@
 // https://nuxt.com/docs/api/configuration/nuxt-config
+import { navigationIconBundleNames } from './shared/utils/navigation-icons'
+
 export default defineNuxtConfig({
   modules: ['@nuxt/eslint', '@nuxt/ui', 'nuxt-auth-utils', '@nuxthub/core', 'nuxt-nodemailer', 'nuxt-resend'],
   devtools: {
     enabled: true
+  },
+  icon: {
+    clientBundle: {
+      icons: navigationIconBundleNames,
+      scan: true
+    }
   },
 
   css: ['~/assets/css/main.css'],
@@ -22,8 +30,8 @@ export default defineNuxtConfig({
     public: {
       baseApi: '',
       appUrl: process.env.APP_URL || 'http://localhost:3000',
-      intervaloTiempoSesiones: 10,
-      intervaloSesionesInactivas: '2 minutes'
+      intervaloTiempoSesiones: 20_000,
+      intervaloSesionesInactivas: '30 minutes'
     }
   },
   routeRules: {
@@ -32,6 +40,12 @@ export default defineNuxtConfig({
   },
 
   compatibilityDate: '2026-05-21',
+
+  nitro: {
+    experimental: {
+      tasks: true
+    }
+  },
 
   hub: {
     db: {

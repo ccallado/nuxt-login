@@ -18,7 +18,7 @@
       <UButton
         to="/admin/settings/roles"
         color="primary"
-        icon="i-heroicons-arrow-left"
+        icon="i-lucide-arrow-left"
       >
         Volver
       </UButton>
@@ -30,7 +30,7 @@
       class="p-10 text-center text-gray-400"
     >
       <UIcon
-        name="i-heroicons-arrow-path"
+        name="i-lucide-loader-circle"
         class="animate-spin w-6 h-6 mx-auto mb-2 text-primary"
       />
       <p class="text-xs">
@@ -88,7 +88,7 @@
             <UButton
               color="error"
               variant="ghost"
-              icon="i-heroicons-trash"
+              icon="i-lucide-trash"
               size="xs"
               :disabled="state.authorizations.length === 1"
               @click="removeAuthorizationObject(Number(index))"
@@ -154,7 +154,7 @@
           type="button"
           color="primary"
           variant="soft"
-          icon="i-heroicons-plus"
+          icon="i-lucide-plus"
           label="Añadir Objeto"
           @click="addAuthorizationObject"
         />
@@ -162,7 +162,7 @@
         <UButton
           type="submit"
           color="primary"
-          icon="i-heroicons-document-check"
+          icon="i-lucide-file-check-2"
           :loading="isSubmitting"
           label="Guardar Modificaciones"
         />

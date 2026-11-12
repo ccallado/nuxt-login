@@ -1,6 +1,24 @@
+import { z } from 'zod'
+
+export type Page = z.infer<typeof createPageSchema>
+
+export type PageListItem = {
+  id: string
+  slug: string
+  title: string
+  createdAt: string
+  layout: {
+    middleware?: string[]
+    layout?: string
+    autobj?: string[]
+    autact?: string[]
+    autvar?: Record<string, unknown>
+  }
+}
+
 /* eslint-disable @stylistic/no-multi-spaces */
 // shared/zod/page.schema.ts
-import { z } from 'zod'
+// import { z } from 'zod'
 
 export const createPageSchema = z.object({
   slug: z.string().min(1).regex(/^[a-zA-Z0-9\-_/]+$/),

@@ -144,7 +144,7 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   target: '_blank'
 }, {
   label: 'GitHub repository',
-  icon: 'i-simple-icons-github',
+  icon: 'i-lucide-github',
   to: 'https://github.com/nuxt-ui-templates/dashboard',
   target: '_blank'
 }, {
@@ -152,7 +152,7 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   icon: 'i-lucide-log-out',
   // Definimos la acción al hacer clic
   onSelect: async () => {
-    const sessionId = user.value?.sessionId || (user.value as any)?.sessionId || (user.value as any)?.sessionId
+    const sessionId = user.value?.sessionId
 
     if (sessionId) {
       try {
@@ -166,10 +166,6 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
       } catch (error) {
         console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
       } finally {
-        user.value = null
-        if (session.value) {
-          session.value = null
-        }
         await navigateTo('/', { replace: true })
       }
     }

@@ -11,7 +11,8 @@ export default eventHandler(async (event) => {
 
   const user = await db.select().from(users).where(eq(users.email, email)).limit(1)
 
-  if (user.length === 0) {
+  const currentUser = user[0]
+  if (!currentUser) {
     // Por seguridad, no revelar si el email existe o no
     return {
       message: 'If this email exists, you will receive a reset link.'
@@ -20,7 +21,7 @@ export default eventHandler(async (event) => {
 
   // Generar un token JWT para restablecer la contraseña
   const token = jwt.sign(
-    { userId: user[0].id },
+    { userId: currentUser.id },
     config.secretJwtKey,
     { expiresIn: '15m' }
   )

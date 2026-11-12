@@ -8,8 +8,18 @@ import { reactive, computed, watch, ref } from 'vue'
 // import UserSelect from '~/components/UserSelect.vue'
 
 const route = useRoute()
+const router = useRouter()
 const toast = useToast()
 const { fetch: refreshSession } = useUserSession()
+
+async function volverAtras() {
+  if (router.options.history.state.back) {
+    router.back()
+    return
+  }
+
+  await navigateTo('/admin/paginas/pages-list')
+}
 
 // 1. Capturar el slug de la URL limpiando barras diagonales al inicio o al final
 const slugString = computed(() => {
@@ -34,11 +44,22 @@ definePageMeta({
 
 // 3. Estados Reactivos Críticos (¡Declarados una única vez sin duplicados!)
 const profileState = reactive<Record<string, any>>({})
+const nuevoCampo = reactive({ id: '', label: '', type: 'text' })
+const tabSeleccionadaIdx = ref(0)
+const formTabsBlock = computed(() => pageData.value?.content?.blocks?.find((block: any) => block.type === 'form-fields-tabs'))
 // const schemaMap: Record<string, any> = { profile: profileSchema }
 const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
 const listaUsuariosDB = ref<{ id: number, email: string }[]>([])
+
+function isUserReferenceField(fieldId: string, tableName?: string) {
+  const fieldName = fieldId.toLowerCase()
+  const knownUserFields = ['propietarioid', 'creadaporid', 'modificadoporid']
+
+  return knownUserFields.includes(fieldName)
+    || Boolean(tableName && tableUserFields[tableName]?.includes(fieldId))
+}
 
 // 4. Ciclo de vida Watch: Inicializa y descarga los datos de base de datos
 watch(pageData, async (newPage) => {
@@ -81,10 +102,17 @@ watch(pageData, async (newPage) => {
     if (block.type === 'dynamic-table' && block.tableName && !dataRows[block.id]) {
       try {
         dataRows[block.id] = []
-        const res = await $fetch<any[]>(`/api/db/query?table=${block.tableName}`)
+        const res = await $fetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${block.tableName}`)
         if (res) {
-          dataRows[block.id] = [...(res.rows || [])]
-          tableUserFields[block.id] = res.userFields || []
+          dataRows[block.id] = res.rows
+          tableUserFields[block.tableName] = Object.entries(res.foreignKeys || {})
+            .filter(([, foreignKey]) => (
+              typeof foreignKey === 'object'
+              && foreignKey !== null
+              && 'table' in foreignKey
+              && foreignKey.table === 'users'
+            ))
+            .map(([fieldName]) => fieldName)
         }
       } catch (err) {
         console.warn(`No se pudo leer la tabla física '${block.tableName}', usando datos de respaldo.`)
@@ -152,21 +180,6 @@ const columns = [{ id: 'name', label: 'Nombre' }, { id: 'objects_count', label: 
 //   isSavingAssignment.value = false
 //   assignmentState.selectedUser = null
 // }
-
-// 6. Función helper reparada: filtra basándose en la lista de strings seleccionados
-const getVisibleColumns = (block: any) => {
-  if (!block || !block.availableColumns) return []
-
-  const activeIds = selectedColumnsMap[block.id] || []
-
-  return block.availableColumns
-    .filter((col: any) => activeIds.includes(String(col.id)))
-    .map((col: any) => ({
-      id: col.id,
-      key: col.id,
-      label: col.label || col.id
-    }))
-}
 
 // 7. Actualización directa de strings planos del Select Menu
 const updateColumnVisibility = (blockId: string, selectedIds: string[]) => {
@@ -331,18 +344,31 @@ function agregarCampoAPestaña() {
       grow
       class="flex flex-col min-w-0 w-full bg-transparent h-full overflow-y-auto"
     >
-      <UDashboardNavbar :title="pageData?.title || 'Panel Dinámico'">
-        <template #leading>
+      <UDashboardNavbar>
+        <template #left>
           <UDashboardSidebarCollapse />
+          <AppBreadcrumb :current-label="pageData?.title || 'Panel Dinámico'" />
+        </template>
+        <template #right>
+          <UButton
+            color="neutral"
+            variant="ghost"
+            icon="i-lucide-arrow-left"
+            label="Volver atrás"
+            @click="volverAtras"
+          />
         </template>
       </UDashboardNavbar>
+      <UDashboardToolbar class="overflow-visible">
+        <SubMenuDinamico />
+      </UDashboardToolbar>
       <!-- 1. Estado de Error si Drizzle o Nitro fallan -->
       <div
         v-if="error"
         class="p-12 text-center max-w-md mx-auto space-y-4"
       >
         <UIcon
-          name="i-heroicons-exclamation-circle"
+          name="i-lucide-circle-alert"
           class="w-12 h-12 text-red-500 mx-auto"
         />
         <h2 class="text-lg font-bold text-gray-900 dark:text-white">
@@ -352,7 +378,7 @@ function agregarCampoAPestaña() {
           {{ error?.message || 'La ruta especificada no existe en PostgreSQL.' }}
         </p>
         <UButton
-          to="/admin/pages-list"
+          to="/admin/paginas/pages-list"
           color="neutral"
           variant="subtle"
           label="Volver al Listado"
@@ -365,7 +391,7 @@ function agregarCampoAPestaña() {
         class="p-12 text-center max-w-md mx-auto space-y-2"
       >
         <UIcon
-          name="i-heroicons-square-3-stack-3d"
+          name="i-lucide-layers-3"
           class="w-12 h-12 text-gray-400 mx-auto opacity-50"
         />
         <h2 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
@@ -383,8 +409,8 @@ function agregarCampoAPestaña() {
       >
         <ClientOnly>
           <div
-            v-for="block in pageData.content?.blocks || []"
-            :key="block.id"
+            v-for="(block, blockIndex) in pageData.content?.blocks || []"
+            :key="`${block.id || 'block'}-${blockIndex}`"
             class="space-y-6"
           >
             <!-- COMPONENTE 1: FORMULARIO DINÁMICO (form-fields) -->
@@ -403,7 +429,6 @@ function agregarCampoAPestaña() {
                 class="mb-4"
               >
                 <UButton
-                  :form="block.formId"
                   label="Grabar cambios"
                   color="primary"
                   type="submit"
@@ -439,22 +464,23 @@ function agregarCampoAPestaña() {
                         class="w-full"
                       />
 
+                      <UCheckbox
+                        v-else-if="field.type === 'checkbox'"
+                        v-model="profileState[field.id]"
+                      />
+
                       <!-- CONDICIÓN 2 AUTOMÁTICA: CONTROL POR OBJETOS DE NUXT UI v3 -->
                       <USelectMenu
-                        v-else-if="tableUserFields[block.id]?.includes(field.id) || field.id.toLowerCase().endsWith('id')"
+                        v-else-if="isUserReferenceField(field.id, block.tableName)"
                         v-model="profileState[field.id]"
                         :items="listaUsuariosDB"
                         label-key="email"
-                        by="id"
+                        value-key="id"
                         searchable
                         placeholder="Buscar usuario en la tabla users..."
-                        :portal="false"
                         class="w-full"
                       >
                         <!-- 1. SLOT DE CABECERA DIRECTO Y SEGURO: Lee el email directo del objeto seleccionado -->
-                        <template #label>
-                          {{ JSON.stringify(profileState[field.id]) }}
-                        </template>
                         <!-- 2. SLOT DE FILAS -->
                         <template #item="{ item }">
                           <span class="text-sm font-normal text-gray-900 dark:text-gray-100">
@@ -510,7 +536,7 @@ function agregarCampoAPestaña() {
 
             <!-- [CORREGIDO] COMPONENTE 3: PANEL DE INDICADORES (stat-cards) -->
             <div
-              v-if="block.type === 'stat-cards'"
+              v-else-if="block.type === 'stat-cards'"
               class="space-y-3"
             >
               <div class="border-b border-gray-200 dark:border-gray-800 pb-2">
@@ -550,7 +576,7 @@ function agregarCampoAPestaña() {
                   <div class="p-2 bg-gray-800 rounded-lg text-green-500 flex items-center justify-center">
                     <!-- Fallback a icono genérico si no encuentra el de heroicons -->
                     <UIcon
-                      :name="stat.icon || 'i-heroicons-chart-bar'"
+                      :name="stat.icon || 'i-lucide-chart-no-axes-column-increasing'"
                       class="w-6 h-6"
                     />
                   </div>
@@ -614,94 +640,19 @@ function agregarCampoAPestaña() {
             </div>
 
             <!-- COMPONENTE 6: TABLA CON COLUMNAS SELECCIONABLES (dynamic-table) -->
-            <div
+            <DynamicTableBlock
               v-else-if="block.type === 'dynamic-table'"
-              class="space-y-4"
-            >
-              <div class="flex flex-col sm:flex-row justify-between items-start sm:items-center gap-4 border-b border-gray-100 dark:border-gray-800 pb-4">
-                <div>
-                  <h2 class="text-lg font-bold text-gray-900 dark:text-white">
-                    {{ block.title || 'Listado de Datos' }}
-                  </h2>
-                  <p
-                    v-if="block.description"
-                    class="text-xs text-gray-500"
-                  >
-                    Conectado a PostgreSQL: <code class="text-primary-500 font-mono">{{ block.tableName }}</code>
-                  </p>
-                </div>
-
-                <!-- SELECTOR DE COLUMNAS CONFIGURADO CON STRINGS PLANOS COMPATIBLE NUXT UI v3/v4 -->
-                <USelectMenu
-                  :model-value="selectedColumnsMap[block.id] || []"
-                  multiple
-                  :items="(block.availableColumns || []).map((c: { id: any }) => String(c.id))"
-                  class="w-full sm:w-48"
-                  placeholder="Columnas..."
-                  @update:model-value="(selectedIds: any) => updateColumnVisibility(block.id, selectedIds)"
-                >
-                  <template #label>
-                    <!-- Traducir los IDs a etiquetas amigables para el botón superior -->
-                    <span class="text-xs">
-                      Columnas Visibles ({{ (selectedColumnsMap[block.id] || []).length }})
-                    </span>
-                  </template>
-                </USelectMenu>
-              </div>
-
-              <!-- LA TABLA DINÁMICA DE REGISTROS CON MAPEO ESTABLE -->
-              <div class="border border-gray-200 dark:border-gray-800 rounded-xl overflow-x-auto bg-white dark:bg-gray-900 shadow-sm w-full">
-                <table class="min-w-full divide-y divide-gray-200 dark:divide-gray-800 text-left text-sm">
-                  <!-- CABECERA DE LA TABLA -->
-                  <thead class="bg-gray-50 dark:bg-gray-800/50 text-gray-700 dark:text-gray-300 font-medium text-xs uppercase tracking-wider">
-                    <tr>
-                      <!-- CORRECCIÓN 1: Pasamos el objeto block completo -->
-                      <th
-                        v-for="col in getVisibleColumns(block)"
-                        :key="col.id"
-                        class="px-4 py-3"
-                      >
-                        {{ col.label }}
-                      </th>
-                    </tr>
-                  </thead>
-
-                  <!-- FILAS DE LA TABLA DINÁMICA SYNCRONIZADA -->
-                  <tbody class="divide-y divide-gray-200 dark:divide-gray-800 text-gray-900 dark:text-gray-100">
-                    <tr
-                      v-for="(row, rowIdx) in (dataRows[block.id] || [])"
-                      :key="rowIdx"
-                      @click="cargarRegistroEnFormulario(row)"
-                      class="hover:bg-gray-50/50 dark:hover:bg-gray-800/20 cursor-pointer transition-colors"
-                    >
-                      <!-- 👑 UNIFICACIÓN MAESTRA: Forzamos el mismo orden del JSON de la cabecera -->
-                      <td
-                        v-for="col in getVisibleColumns(block)"
-                        :key="col.id || col.key"
-                        class="px-4 py-3 text-sm font-mono text-xs whitespace-nowrap"
-                      >
-                        <!-- Evaluamos la columna física (row[col.key]), el saco JSONB en CamelCase y SnakeCase.
-                             Si el valor es 0 o falso, lo respeta perfectamente gracias al operador '??' -->
-                        {{ row[col.key] ?? row.datosDinamicos?.[col.key] ?? row.datos_dinamicos?.[col.key] ?? '-' }}
-                      </td>
-                    </tr>
-
-                    <!-- Mensaje seguro de escape perfectamente sincronizado con el ancho dinámico -->
-                    <tr v-if="!(dataRows[block.id] || []).length">
-                      <td
-                        :colspan="getVisibleColumns(block).length || 1"
-                        class="px-4 py-8 text-center text-sm text-gray-400 italic"
-                      >
-                        No se encontraron registros en la tabla física de PostgreSQL.
-                      </td>
-                    </tr>
-                  </tbody>
-                </table>
-              </div>
-            </div>
+              :block="block"
+              :rows="dataRows[block.id] || []"
+              :selected-column-ids="selectedColumnsMap[block.id] || []"
+              :user-fields="tableUserFields[block.tableName] || []"
+              :users="listaUsuariosDB"
+              @update:selected-column-ids="updateColumnVisibility(block.id, $event)"
+              @select-row="cargarRegistroEnFormulario"
+            />
 
             <!-- NUEVO COMPONENTE: FORMULARIO DINÁMICO POR PESTAÑAS -->
-            <div v-if="block.type === 'form-fields-tabs'" class="space-y-4 w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
+            <div v-else-if="block.type === 'form-fields-tabs'" class="space-y-4 w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
               <!-- 👑 COMPONENTE DE PESTAÑAS DE NUXT UI -->
               <!-- Pasamos el array de pestañas mapeado para que la interfaz dibuje los botones superiores -->
               <UTabs
@@ -714,67 +665,107 @@ function agregarCampoAPestaña() {
                   <div class="mt-6 space-y-4 animate-fade-in">
                     <!-- Iteramos únicamente los bloques pertenecientes a esta pestaña activa -->
                     <div
-                      v-for="block in item.blocks"
-                      :key="block.id"
+                      v-for="(block, nestedBlockIndex) in item.blocks || []"
+                      :key="`${block.id || 'block'}-${nestedBlockIndex}`"
                       class="w-full mb-4"
                     >
 
                       <!-- Formulario de campos dinámicos -->
-                      <div v-if="block.type === 'form-fields'" class="space-y-4 grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
-                        <div
-                          v-for="field in block.fields || []"
-                          :key="field.id"
-                          :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
-                          class="w-full"
+                      <UForm
+                        v-if="block.type === 'form-fields'"
+                        :id="block.formId"
+                        :schema="null"
+                        :state="profileState"
+                        @submit="(e) => onSubmit(e, block.apiPut || '/api/user/profile')"
+                      >
+                        <UPageCard
+                          :title="block.title"
+                          :description="block.description"
+                          variant="naked"
+                          orientation="horizontal"
+                          class="mb-4"
                         >
-                          <UFormField :label="field.label">
-                            <UInput
-                              v-if="field.type === 'text' || field.type === 'number'"
-                              v-model="profileState[field.id]"
-                              :type="field.type"
-                              placeholder="Escribe aquí..."
+                          <UButton
+                            label="Grabar cambios"
+                            color="primary"
+                            type="submit"
+                            class="w-fit lg:ms-auto"
+                          />
+                        </UPageCard>
+
+                        <UPageCard
+                          variant="subtle"
+                          class="p-6"
+                        >
+                          <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
+                            <div
+                              v-for="field in block.fields || []"
+                              :key="field.id"
+                              :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
                               class="w-full"
-                            />
-                            <!-- Input de tipo Checkbox -->
-                            <UCheckbox
-                              v-else-if="field.type === 'checkbox'"
-                              v-model="profileState[field.id]"
-                              :label="field.label"
-                            />
-                            <!-- Input de tipo Textarea -->
-                            <UTextarea
-                              v-else-if="field.type === 'textarea'"
-                              v-model="profileState[field.id]"
-                              :rows="3"
-                              class="w-full"
-                            />
-                          </UFormField>
-                        </div>
-                      </div>
+                            >
+                              <UFormField :label="field.label">
+                                <UInput
+                                  v-if="field.type === 'text' || field.type === 'number'"
+                                  v-model="profileState[field.id]"
+                                  :type="field.type"
+                                  placeholder="Escribe aquí..."
+                                  class="w-full"
+                                />
+                                <UCheckbox
+                                  v-else-if="field.type === 'checkbox'"
+                                  v-model="profileState[field.id]"
+                                  :label="field.label"
+                                />
+                                <UTextarea
+                                  v-else-if="field.type === 'textarea'"
+                                  v-model="profileState[field.id]"
+                                  :rows="3"
+                                  class="w-full"
+                                />
+                              </UFormField>
+                            </div>
+                          </div>
+                        </UPageCard>
+                      </UForm>
 
                       <!-- Tabla dinámica -->
-                      <div v-else-if="block.type === 'dynamic-table'" class="space-y-2">
-                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || block.tableName || 'Tabla' }}</p>
-                        <div class="overflow-x-auto rounded-lg border border-gray-200 dark:border-gray-800">
-                          <table class="w-full text-sm text-left">
-                            <thead class="bg-gray-50 dark:bg-gray-900 text-gray-700 dark:text-gray-300">
-                              <tr>
-                                <th v-for="col in getVisibleColumns(block)" :key="col.id" class="px-3 py-2">{{ col.label }}</th>
-                              </tr>
-                            </thead>
-                            <tbody>
-                              <tr v-for="(row, rowIdx) in (dataRows[block.id] || [])" :key="rowIdx" class="border-t border-gray-100 dark:border-gray-800">
-                                <td v-for="col in getVisibleColumns(block)" :key="col.id" class="px-3 py-2 font-mono text-xs whitespace-nowrap">
-                                  {{ row[col.key] ?? row.datosDinamicos?.[col.key] ?? row.datos_dinamicos?.[col.key] ?? '-' }}
-                                </td>
-                              </tr>
-                              <tr v-if="!(dataRows[block.id] || []).length">
-                                <td :colspan="getVisibleColumns(block).length || 1" class="px-3 py-8 text-center text-sm text-gray-400 italic">
-                                  No se encontraron registros en la tabla física de PostgreSQL.
-                                </td>
-                              </tr>
-                            </tbody>
-                          </table>
+                      <DynamicTableBlock
+                        v-else-if="block.type === 'dynamic-table'"
+                        :block="block"
+                        :rows="dataRows[block.id] || []"
+                        :selected-column-ids="selectedColumnsMap[block.id] || []"
+                        :user-fields="tableUserFields[block.tableName] || []"
+                        :users="listaUsuariosDB"
+                        @update:selected-column-ids="updateColumnVisibility(block.id, $event)"
+                        @select-row="cargarRegistroEnFormulario"
+                      />
+
+                      <!-- Gestión SAP -->
+                      <div
+                        v-else-if="block.type === 'sap-tabs'"
+                        class="space-y-4"
+                      >
+                        <div>
+                          <h2 class="text-lg font-bold text-gray-900 dark:text-white">
+                            {{ block.title }}
+                          </h2>
+                          <p
+                            v-if="block.description"
+                            class="text-xs text-gray-500 dark:text-gray-400"
+                          >
+                            {{ block.description }}
+                          </p>
+                        </div>
+                        <div class="space-y-2">
+                          <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
+                            {{ block.tableTitle || 'Matriz de Roles' }}
+                          </h3>
+                          <UTable
+                            :data="rolesConConteo"
+                            :columns="columns"
+                            class="overflow-hidden rounded-xl border border-gray-200 bg-white dark:border-gray-800 dark:bg-gray-900"
+                          />
                         </div>
                       </div>
 
@@ -794,7 +785,7 @@ function agregarCampoAPestaña() {
                         <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Logs' }}</p>
                         <div class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-50 dark:bg-gray-900 max-h-60 overflow-y-auto">
                           <div v-for="(log, lIdx) in (block.logs || [])?.slice(0, 100) || []" :key="lIdx" class="text-xs text-gray-600 dark:text-gray-400 py-1 border-b border-gray-100 dark:border-gray-800 last:border-0">
-                            <span class="font-mono text-primary-500">[{{ log.timestamp }}]</span>
+                            <span class="font-mono text-primary-500">[{{ log.date || log.timestamp }}]</span>
                             <span class="ml-2">{{ log.action }}</span>
                           </div>
                         </div>
@@ -809,16 +800,6 @@ function agregarCampoAPestaña() {
                   </div>
                 </template>
               </UTabs>
-
-              <!-- Botonera inferior de guardado (Tu botón verde "Grabar cambios" intacto) -->
-              <div class="flex justify-end pt-4 border-t border-gray-100 dark:border-gray-800 mt-4">
-                <UButton
-                  label="Grabar cambios"
-                  color="success"
-                  icon="i-lucide-save"
-                  @click="onSubmit"
-                />
-              </div>
             </div>
           </div>
         </ClientOnly>

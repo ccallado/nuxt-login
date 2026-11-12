@@ -22,7 +22,8 @@ export const passwordSchema = z.object({
     .min(6, 'Must be at least 6 characters'),
   new2: z.string('Se necesita un string')
     .trim()
-    .min(6, 'Must be at least 6 characters')
+    .min(6, 'Must be at least 6 characters'),
+  email: z.email('Introduce un correo válido').optional()
 }).refine((data) => data.new1 === data.new2, {
   message: 'Las contraseñas no coinciden',
   path: ['new2'] // Apunta el error al campo de confirmación

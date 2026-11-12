@@ -25,23 +25,21 @@ export default defineEventHandler(async (event) => {
   const { name, description, authorizations } = result.data
 
   try {
+    // The column stores JSON text; keep the persisted representation used by the readers.
+    const storedAuthorizations = JSON.stringify(authorizations) as unknown as typeof masterRoles.$inferInsert.authorizations
+
     // 3. Insertar o actualizar el Rol Maestro en la base de datos usando Drizzle
-    const authorizationsJsonString = JSON.stringify(authorizations)
-
-    // Forzamos un cast intermedio limpio que el linter sí acepta
-    const safeAuthorizations = authorizationsJsonString as unknown as string
-
     await db.insert(masterRoles)
       .values({
         name,
         description,
-        authorizations: safeAuthorizations // Forzamos el guardado como texto plano estructurado
+        authorizations: storedAuthorizations
       })
       .onConflictDoUpdate({
         target: masterRoles.name,
         set: {
           description,
-          authorizations: safeAuthorizations
+          authorizations: storedAuthorizations
         }
       })
 

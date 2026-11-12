@@ -5,6 +5,10 @@ import {
 } from 'drizzle-orm/pg-core'
 import type { SAPAuthorization } from '#shared/utils/sap-schema'
 
+// Importar tablas separadas
+import { usuariosAvanzados } from './schema/usuarios_avanzados'
+import { tecnicos } from './schema/tecnicos'
+
 // Definición de roles válidos
 export const rolesEnum = ['user', 'editor', 'admin'] as const
 
@@ -106,36 +110,9 @@ export const pages = pgTable('pages', {
   slug: varchar('slug', { length: 255 }).notNull().unique(),
   title: varchar('title', { length: 255 }).notNull(),
   // NUEVA COLUMNA: Metadatos nativos para el core de Nuxt y Seguridad SAP
-  meta: jsonb('meta').$type<{
-    middleware?: string[]
-    layout?: string
-    autobj?: string[]
-    autact?: string[]
-    autvar?: Record<string, any>
-  }>(),
+  meta: jsonb('meta').$type<Record<string, any>>(),
   // Almacenará la configuración de las pestañas, textos, botones y rutas
-  content: jsonb('content').$type<{
-    header: { title: string, description: string }
-    tabs: { slot: string, label: string, icon?: string }[]
-    tableTab: {
-      title: string
-      btnObjectsLabel: string
-      btnObjectsTo: string
-      btnCreateLabel: string
-      btnCreateTo: string
-      btnActionLabel: string
-    }
-    assignTab: {
-      title: string
-      btnAssignLabel: string
-      formTitle: string
-      formSelectLabel: string
-      formPlaceholder: string
-      btnSaveLabel: string
-      btnCancelLabel: string
-      placeholderText: string
-    }
-  }>().notNull(),
+  content: jsonb('content').$type<Record<string, any>>().notNull(),
   createdAt: timestamp('created_at').defaultNow().notNull()
 })
 

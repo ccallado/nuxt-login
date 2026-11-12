@@ -1,6 +1,15 @@
 <script setup lang="ts">
 // Cargamos las sesiones del endpoint
-const { data: activeSessions, refresh } = await useFetch('/api/auth/sessions')
+interface ActiveSession {
+  sesionId: string
+  dispositivo: string
+  direccionIp: string
+  sesionCreadaEn: string | Date
+  sesionModificadaA: string | Date
+  usuarioEmail: string
+}
+
+const { data: activeSessions, refresh } = await useFetch<ActiveSession[]>('/api/auth/sessions')
 
 // Función para cerrar la sesión seleccionada
 async function revokeSession(sessionId: string) {

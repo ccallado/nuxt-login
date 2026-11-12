@@ -1,3 +1,53 @@
+<script setup>
+import { ref } from 'vue'
+
+definePageMeta({
+  middleware: ['authenticated'],
+  layout: 'dashboard-layout',
+  autobj: ['PROPIEDADES'],
+  autact: ['01'],
+  autvar: {}
+})
+
+const { data: propiedades, refresh } = await useFetch('/api/propiedades')
+
+const formulario = ref({
+  id: null,
+  titulo: '',
+  precio: 0,
+  descripcion: ''
+})
+
+const limpiarFormulario = () => {
+  formulario.value = { id: null, titulo: '', precio: 0, descripcion: '' }
+}
+
+const guardarPropiedad = async () => {
+  const mEtod = formulario.value.id ? 'PUT' : 'POST'
+
+  await $fetch('/api/propiedades', {
+    method: mEtod,
+    body: formulario.value
+  })
+
+  limpiarFormulario()
+  refresh() // Recarga los datos de la tabla inmediatamente
+}
+
+const cargarEdicion = (propiedad) => {
+  formulario.value = { ...propiedad }
+}
+
+const eliminarPropiedad = async (id) => {
+  if (confirm('¿Seguro que deseas eliminar esta propiedad?')) {
+    await $fetch(`/api/propiedades?id=${id}`, {
+      method: 'DELETE'
+    })
+    refresh()
+  }
+}
+</script>
+
 <template>
   <div style="padding: 20px; max-width: 900px; margin: 0 auto;">
     <NuxtLink to="/">← Volver al inicio</NuxtLink>
@@ -53,45 +103,3 @@
     </table>
   </div>
 </template>
-
-<script setup>
-import { ref } from 'vue'
-
-const { data: propiedades, refresh } = await useFetch('/api/propiedades')
-
-const formulario = ref({
-  id: null,
-  titulo: '',
-  precio: 0,
-  descripcion: ''
-})
-
-const limpiarFormulario = () => {
-  formulario.value = { id: null, titulo: '', precio: 0, descripcion: '' }
-}
-
-const guardarPropiedad = async () => {
-  const mEtod = formulario.value.id ? 'PUT' : 'POST'
-
-  await $fetch('/api/propiedades', {
-    method: mEtod,
-    body: formulario.value
-  })
-
-  limpiarFormulario()
-  refresh() // Recarga los datos de la tabla inmediatamente
-}
-
-const cargarEdicion = (propiedad) => {
-  formulario.value = { ...propiedad }
-}
-
-const eliminarPropiedad = async (id) => {
-  if (confirm('¿Seguro que deseas eliminar esta propiedad?')) {
-    await $fetch(`/api/propiedades?id=${id}`, {
-      method: 'DELETE'
-    })
-    refresh()
-  }
-}
-</script>

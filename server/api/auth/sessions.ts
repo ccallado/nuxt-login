@@ -1,5 +1,6 @@
-import { eq, and, sql, lt } from 'drizzle-orm'
+import { eq, sql } from 'drizzle-orm'
 import { userSessions, users } from '#server/db/schema'
+import { cleanupInactiveSessions } from '~~/server/utils/cleanup-inactive-sessions'
 
 export default defineEventHandler(async (event) => {
   // 1. CONTROL DE ACCESO
@@ -12,18 +13,7 @@ export default defineEventHandler(async (event) => {
 
   // 📋 MÉTODO GET: Listar dispositivos activos con Drizzle ORM estricto
   if (method === 'GET') {
-
-    // 👑 2. RECOLECTOR DE BASURA REPARADO (Usa la columna nativa createdAt de tu esquema)
-    try {
-      await db
-        .delete(userSessions)
-        .where(
-          lt(userSessions.modifiedAt, sql`NOW() - CAST(${intervaloExpiracion} AS interval)`)
-        )
-      // console.log('🧹 [GARBAGE COLLECTOR] Sesiones inactivas de más de 30 min purgadas con éxito.')
-    } catch (cleanErr: any) {
-      console.warn('⚠️ No se pudo ejecutar la autolimpieza:', cleanErr.message)
-    }
+    await cleanupInactiveSessions(intervaloExpiracion)
 
     // 👑 3. CONSULTA RELACIONAL ADAPTADA A SESSIONS-COMP.VUE
     // Mapeamos tus columnas reales de Drizzle hacia las llaves que espera tu frontend
@@ -31,10 +21,10 @@ export default defineEventHandler(async (event) => {
       .select({
         // Campos de la Sesión
         sesionId: userSessions.id,
-        dispositivo: userSessions.device,       // userSessions.device ➔ dispositivo
-        direccionIp: userSessions.ipAddress,     // userSessions.ipAddress ➔ direccionIp
-        sesionCreadaEn: userSessions.createdAt,  // userSessions.createdAt ➔ sesionCreadaEn
-        sesionModificadaA: userSessions.modifiedAt,
+        dispositivo: userSessions.device, // userSessions.device ➔ dispositivo
+        direccionIp: userSessions.ipAddress, // userSessions.ipAddress ➔ direccionIp
+        sesionCreadaEn: sql<number>`(EXTRACT(EPOCH FROM (${userSessions.createdAt} AT TIME ZONE current_setting('TimeZone'))) * 1000)::double precision`,
+        sesionModificadaA: sql<number>`(EXTRACT(EPOCH FROM (${userSessions.modifiedAt} AT TIME ZONE current_setting('TimeZone'))) * 1000)::double precision`,
 
         // Campos del Usuario Relacionado
         usuarioId: users.id,

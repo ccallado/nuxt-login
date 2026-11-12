@@ -5,26 +5,21 @@ import jwt from 'jsonwebtoken'
 export default defineOAuthGitHubEventHandler({
   async onSuccess(event, { user }) {
     // console.log({ user })
+    const userEmail = user?.email
+    if (!userEmail) {
+      throw createError({ statusCode: 400, message: 'El proveedor no proporcionó un email válido.' })
+    }
+
     const usuariosEncontrados = await db
       .select()
       .from(users)
-      .where(eq(users.email, user.email ?? ''))
+      .where(eq(users.email, userEmail))
       .limit(1)
     let usuario = usuariosEncontrados[0]
-    // 1. Validamos y aseguramos que el email exista y sea un string real
-    const userEmail = user?.email
-
-    if (!userEmail) {
-      throw createError({
-        statusCode: 400,
-        message: 'No se puede registrar al usuario porque el correo electrónico es nulo o inválido.'
-      })
-    }
-
-    if (usuariosEncontrados.length === 0) {
+    if (!usuario) {
       // 2. Alta de usuario tabla principal
       const [nuevoUsuarioCreado] = await db.insert(users).values({
-        name: userEmail.split('@')[0],
+        name: userEmail.split('@')[0] || userEmail,
         email: userEmail,
         emailVerified: false,
         // password: hashedPassword,
@@ -32,7 +27,10 @@ export default defineOAuthGitHubEventHandler({
         bio: '',
         nombre: userEmail.split('@')[0],
         // createdAt: new Date().getTime()
-      }).returning({ id: users.id })
+      }).returning()
+      if (!nuevoUsuarioCreado) {
+        throw createError({ statusCode: 500, message: 'No se pudo crear el usuario.' })
+      }
       usuario = nuevoUsuarioCreado
       // throw createError({
       //   statusCode: 400,
@@ -43,29 +41,33 @@ export default defineOAuthGitHubEventHandler({
     const accountuser = await db
       .select()
       .from(account)
-      .where(and(
-        eq(account.providerAccountId, user.email ?? ''),
-        eq(account.provider, 'github')))
+      .where(and(eq(account.providerAccountId, userEmail), eq(account.provider, 'github')))
       .limit(1)
-    let newAccount = accountuser[0] || null
-    if (accountuser.length === 0) {
+    let newAccount = accountuser[0]
+    if (!newAccount) {
       const [cuentaCreada] = await db.insert(account).values({
         userId: usuario.id, // Aquí vinculamos ambas tablas
         provider: 'github',
-        providerAccountId: user.email,
+        providerAccountId: userEmail,
         emailVerified: false
       }).returning()
+      if (!cuentaCreada) {
+        throw createError({ statusCode: 500, message: 'No se pudo crear la cuenta OAuth.' })
+      }
       newAccount = cuentaCreada
       // throw createError({
       //   statusCode: 400,
       //   message: 'User already exists'
       // })
     }
+    if (!usuario || !newAccount) {
+      throw createError({ statusCode: 500, message: 'No se pudo completar la autenticación.' })
+    }
     if (!newAccount.emailVerified) {
       const config = useRuntimeConfig()
       // Generar un token JWT para verificar el email
       const token = jwt.sign(
-        { email: user.email,
+        { email: userEmail,
           accountId: newAccount.id
         },
         config.secretJwtKey,
@@ -80,7 +82,7 @@ export default defineOAuthGitHubEventHandler({
         await $fetch('/api/send-mail-ethereal', {
           method: 'POST',
           body: {
-            to: user.email,
+            to: userEmail,
             subject: 'Verificación de email web mia',
             html: `
               <div style="font-family: Arial, sans-serif; max-width 600px; margin: 0 auto;">
@@ -114,7 +116,7 @@ export default defineOAuthGitHubEventHandler({
     const sessionId = crypto.randomUUID()
     const userAgent = getHeader(event, 'user-agent') || 'Dispositivo Desconocido'
     const ip = getHeader(event, 'x-forwarded-for') || event.node.req.socket.remoteAddress || '127.0.0.1'
-    const userId = Number(accountuser[0].userId)
+    const userId = newAccount.userId
 
     // Guardamos los metadatos de la sesión física en Postgres usando Drizzle
     await db.insert(userSessions).values({
@@ -128,11 +130,11 @@ export default defineOAuthGitHubEventHandler({
       user: {
         id: usuario.id,
         sessionId: sessionId, // 👈 Vinculación directa cookie-base de datos
-        name: usuario.name || usuario.email.split('@')[0],
+        name: usuario.name || userEmail.split('@')[0] || 'usuario',
         email: usuario.email,
         nombre: usuario.nombre || 'vacío',
-        avatar: usuario.avatar,
-        bio: usuario.bio,
+        avatar: usuario.avatar ?? '',
+        bio: usuario.bio ?? '',
         authorizations: [],
         sessionCreatedAt: new Date()
       },
