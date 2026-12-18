@@ -1,0 +1,51 @@
+services:
+  db:
+    image: postgres:17-alpine
+    container_name: nuxt_postgres
+    restart: unless-stopped
+    ports:
+      - "127.0.0.1:5433:5432"
+    environment:
+      POSTGRES_USER: ${DB_USER:-ccallado}
+      POSTGRES_PASSWORD: ${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}
+      POSTGRES_DB: ${DB_NAME:-drizzledb}
+    volumes:
+      - postgres_data:/var/lib/postgresql/data
+    healthcheck:
+      test: ["CMD-SHELL", "pg_isready -U ${DB_USER:-ccallado} -d ${DB_NAME:-drizzledb}"]
+      interval: 5s
+      timeout: 5s
+      retries: 5
+      start_period: 10s
+    networks:
+      - app_net
+
+  web:
+    build:
+      context: .
+      args:
+        POSTGRES_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
+    container_name: nuxt_web
+    restart: unless-stopped
+    ports:
+      - "3001:3001"
+    env_file:
+      - .env
+    environment:
+      DATABASE_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
+      POSTGRES_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
+    depends_on:
+      db:
+        condition: service_healthy
+    networks:
+      - app_net
+
+volumes:
+  postgres_data:
+
+networks:
+  app_net:
+    driver: bridge
+    ipam:
+      config:
+        - subnet: 192.168.240.0/24
