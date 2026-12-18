@@ -12,7 +12,7 @@ export const loginSchemaConf = z
     password: z.string('Password is required').min(6, 'Must be at least 6 characters'),
     confirmPassword: z.string()
   })
-  .refine((data) => data.password === data.confirmPassword, {
+  .refine(data => data.password === data.confirmPassword, {
     message: 'Las contraseñas no coinciden',
     path: ['confirmPassword'] // Apunta el error directamente al campo de confirmación
   })

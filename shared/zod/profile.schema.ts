@@ -1,4 +1,4 @@
-import z from 'zod';
+import z from 'zod'
 
 export const profileSchema = z.object({
   username: z.string().trim().min(2, 'Too short').max(100, 'Máximo de 100').lowercase(),
