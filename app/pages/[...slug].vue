@@ -173,18 +173,15 @@ watch(pageData, async (newPage) => {
 
   // 1. DESCARGA INICIAL DE USUARIOS: Si la lista global está vacía, traemos los correos de Postgres
   if (listaUsuariosDB.value.length === 0) {
+    // El servidor solo devuelve los usuarios que este usuario puede ver (todos si es administrador).
     try {
-      const usersRes = await requestFetch<any[]>('/api/db/users-list')
-      if (usersRes && Array.isArray(usersRes)) {
+      const usersRes = await requestFetch<{ id: number, email: string }[]>('/api/db/users-list')
+      if (Array.isArray(usersRes)) {
         listaUsuariosDB.value = usersRes
       }
     } catch {
-      console.warn('No se pudo descargar la lista de usuarios reales, aplicando usuarios mock.')
-      // Fallback base preventivo por si estás depurando sin registros en la tabla users
-      listaUsuariosDB.value = [
-        { id: 28, email: 'admin@empresa.com' },
-        { id: 29, email: 'vecino_testing@correo.com' }
-      ]
+      // Sin lista, las columnas de usuario muestran el id en lugar del email.
+      console.warn('No se pudo descargar la lista de usuarios.')
     }
   }
 

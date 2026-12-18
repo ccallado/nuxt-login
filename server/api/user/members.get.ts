@@ -2,14 +2,8 @@ import { users } from '#server/db/schema'
 import { asc } from 'drizzle-orm'
 
 export default eventHandler(async (event) => {
-  const session = await getUserSession(event)
-
-  if (!session?.user?.email) {
-    throw createError({
-      statusCode: 401,
-      message: 'Unauthorized'
-    })
-  }
+  // Listado de todos los miembros: pantalla de administración (Usuarios), solo ADMIN 01.
+  await requireAdmin(event)
 
   const userss = await db.select().from(users).orderBy(asc(users.nombre))
 

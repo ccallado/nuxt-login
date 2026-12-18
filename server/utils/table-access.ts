@@ -34,7 +34,7 @@ export function stripSensitiveColumns<T extends Record<string, unknown>>(tableNa
 }
 
 /** Recorre el JSON de una página (bloques raíz y anidados) y recoge las tablas que usa. */
-function collectPageTables(node: unknown, found: Set<string>) {
+export function collectPageTables(node: unknown, found: Set<string>) {
   if (Array.isArray(node)) {
     for (const item of node) collectPageTables(item, found)
     return
