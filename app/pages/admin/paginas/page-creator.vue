@@ -87,7 +87,8 @@ const formState = reactive({
     layout: 'dashboard-layout',
     middleware: ['authenticated'],
     obj_req: 'ADMIN',
-    act_req: '01' },
+    // 03 (Visualizar) para entrar; crear, modificar y borrar se controlan con 01, 02 y 04 en los formularios
+    act_req: '03' },
   content: {
     blocks: [] as any[]
   }
@@ -231,7 +232,7 @@ async function handlePublishPage() {
     middleware: formState.meta?.middleware || ['authenticated'],
     // Capturamos obj_req o su variante en camelCase, asegurando un valor por defecto si viniera vacío
     obj_req: formState.meta?.obj_req || 'PROPIEDADES',
-    act_req: formState.meta?.act_req || '01'
+    act_req: formState.meta?.act_req || '03'
   }
 
   // 👑 3. SANEAMIENTO DE BLOQUES EN CALIENTE:
@@ -622,11 +623,11 @@ function quitarBloqueTabs() {
                 <UFormField
                   label="Actividad SAP Requerida (act_req) *"
                   required
-                  description="Por defecto '01' (Crear) o '03' (Visualizar)"
+                  description="Actividad para entrar en la página. Por defecto '03' (Visualizar)"
                 >
                   <UInput
                     v-model="formState.meta.act_req"
-                    placeholder="Ejemplo: 01"
+                    placeholder="Ejemplo: 03"
                     maxlength="2"
                     icon="i-lucide-key-round"
                   />
