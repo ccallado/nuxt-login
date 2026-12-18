@@ -3,6 +3,8 @@ import { masterRoleFormSchema } from '#shared/utils/sap-form-schema'
 import { masterRoles } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   // 1. Proteger el endpoint (Solo administradores deberían poder crear roles)
   const session = await getUserSession(event)
   if (!session.user) {

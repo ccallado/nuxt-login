@@ -22,9 +22,11 @@ const { user } = useUserSession()
 
 // 👑 CONSULTA EN CASCADA CON WATCH AUTOMÁTICO:
 // El componente vigila route.path. Si cambias entre páginas con menú, se refresca solo.
+// useRequestFetch reenvía las cookies de sesión cuando se renderiza en el servidor.
+const requestFetch = useRequestFetch()
 const { data: dbSubMenu } = await useAsyncData(
   submenuKey,
-  () => $fetch<CustomNavigationItem[][]>(`/api/admin/submenu-items?path=${encodeURIComponent(route.path)}`),
+  () => requestFetch<CustomNavigationItem[][]>(`/api/admin/submenu-items?path=${encodeURIComponent(route.path)}`),
   { watch: [() => route.path, user] }
 )
 
@@ -44,10 +46,10 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
     if (!isAuthorized) return []
 
     // Forzamos el booleano exact estricto para evitar duplicidad de subrayados
-    const isExact = item.exact === true ||
-                    String(item.exact) === 'true' ||
-                    String(item.exact) === '1' ||
-                    item.to === route.path
+    const isExact = item.exact === true
+      || String(item.exact) === 'true'
+      || String(item.exact) === '1'
+      || item.to === route.path
 
     // Procesamos hijos de forma recursiva (Soporte para pestañas con submenús como 'Páginas')
     let processedChildren: NavigationMenuItem[] | undefined = undefined
@@ -78,7 +80,7 @@ const links = computed<NavigationMenuItem[][]>(() => {
   <UNavigationMenu
     :items="links"
     highlight
-    class="-mx-1 flex-1"
+    class="-mx-1 w-fit"
     :ui="{ childList: 'max-h-[none]! h-auto! overflow-visible!' }"
   />
 </template>

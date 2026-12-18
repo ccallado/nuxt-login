@@ -1,0 +1,140 @@
+import type { H3Event } from 'h3'
+import type { User } from '#auth-utils'
+import { pages } from '#server/db/schema'
+import { hasPageActivity, type FormActivity } from '#shared/utils/form-permissions'
+
+const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/
+
+/** Tablas del núcleo: no se pueden modificar desde los endpoints genéricos de /api/db. */
+export const CORE_TABLES = new Set([
+  '_hub_migrations',
+  'account',
+  'master_roles',
+  'navigation_menu',
+  'pages',
+  'sap_object_fields',
+  'sap_objects_master',
+  'user_sessions',
+  'users',
+  'users_to_roles'
+])
+
+/** Columnas que nunca salen hacia el navegador por los endpoints genéricos. */
+const SENSITIVE_COLUMNS: Record<string, string[]> = {
+  users: ['password'],
+  user_sessions: ['id']
+}
+
+export function stripSensitiveColumns<T extends Record<string, unknown>>(tableName: string, rows: T[]): T[] {
+  const hidden = SENSITIVE_COLUMNS[tableName]
+  if (!hidden) return rows
+  return rows.map(row =>
+    Object.fromEntries(Object.entries(row).filter(([column]) => !hidden.includes(column))) as T
+  )
+}
+
+/** Recorre el JSON de una página (bloques raíz y anidados) y recoge las tablas que usa. */
+function collectPageTables(node: unknown, found: Set<string>) {
+  if (Array.isArray(node)) {
+    for (const item of node) collectPageTables(item, found)
+    return
+  }
+  if (!node || typeof node !== 'object') return
+
+  for (const [key, value] of Object.entries(node)) {
+    if (key === 'tableName' && typeof value === 'string') {
+      found.add(value)
+    } else if (key === 'apiPut' && typeof value === 'string') {
+      const table = new URL(value, 'http://local').searchParams.get('table')
+      if (table) found.add(table)
+    } else {
+      collectPageTables(value, found)
+    }
+  }
+}
+
+/** Tabla en la que escribe un bloque form-fields: la de su apiPut o, si no tiene, su tableName. */
+export function formBlockTable(block: { apiPut?: unknown, tableName?: unknown }): string | null {
+  if (typeof block.apiPut === 'string') {
+    const table = new URL(block.apiPut, 'http://local').searchParams.get('table')
+    if (table) return table
+  }
+  return typeof block.tableName === 'string' && block.tableName ? block.tableName : null
+}
+
+/** Recoge las tablas en las que escriben los formularios (form-fields) de una página, también en pestañas. */
+function collectFormTables(node: unknown, found: Set<string>) {
+  if (Array.isArray(node)) {
+    for (const item of node) collectFormTables(item, found)
+    return
+  }
+  if (!node || typeof node !== 'object') return
+
+  const block = node as Record<string, unknown>
+  if (block.type === 'form-fields') {
+    const table = formBlockTable(block)
+    if (table) found.add(table)
+  }
+  for (const value of Object.values(block)) collectFormTables(value, found)
+}
+
+/** Misma regla que el middleware `authenticated` del cliente aplica a una página dinámica. */
+export function canOpenPage(user: Pick<User, 'authorizations'>, meta: Record<string, unknown> | null) {
+  const objReq = typeof meta?.obj_req === 'string' ? meta.obj_req : ''
+  if (!objReq) return true
+
+  const actReq = typeof meta?.act_req === 'string' && meta.act_req ? meta.act_req : '03'
+  const varReq = typeof meta?.var_req === 'string' && meta.var_req ? { FIELD: meta.var_req } : undefined
+  return hasAuthority(user, objReq, actReq, varReq)
+}
+
+/**
+ * Lectura (`activity` sin indicar): el usuario debe poder abrir alguna página que use la tabla.
+ * Un administrador (ADMIN 01) puede leer cualquier tabla que no sea del núcleo.
+ *
+ * Escritura (`activity` = 01 crear, 02 modificar, 04 borrar): debe haber una página con un
+ * formulario sobre esa tabla que el usuario pueda abrir y en cuyo objeto (obj_req) tenga esa
+ * actividad o '*'. Las tablas del núcleo nunca se modifican desde aquí.
+ */
+export async function requireTableAccess(
+  event: H3Event,
+  tableName: string,
+  { activity }: { activity?: FormActivity } = {}
+): Promise<User> {
+  const user = await requireSessionUser(event)
+
+  if (!IDENTIFIER_REGEX.test(tableName)) {
+    throw createError({ statusCode: 400, message: 'Nombre de tabla inválido.' })
+  }
+
+  const isCore = CORE_TABLES.has(tableName)
+  if (activity && isCore) {
+    throw createError({ statusCode: 403, message: `La tabla "${tableName}" no se puede modificar desde aquí.` })
+  }
+
+  if (!activity && !isCore && hasAuthority(user, 'ADMIN', '01')) return user
+
+  const allPages = await db.select({ meta: pages.meta, content: pages.content }).from(pages)
+  const allowed = allPages.some((page) => {
+    const meta = page.meta ?? null
+    if (!canOpenPage(user, meta)) return false
+
+    const tables = new Set<string>()
+    if (activity) {
+      collectFormTables(page.content, tables)
+      return tables.has(tableName) && hasPageActivity(user.authorizations, meta, activity)
+    }
+    collectPageTables(page.content, tables)
+    return tables.has(tableName)
+  })
+
+  if (!allowed) {
+    throw createError({
+      statusCode: 403,
+      message: activity
+        ? `No tienes permiso para esta acción en la tabla "${tableName}".`
+        : `No tienes permiso para acceder a la tabla "${tableName}".`
+    })
+  }
+  return user
+}

@@ -5,17 +5,16 @@ import { z } from 'zod'
 import { users } from '#server/db/schema'
 import { eq } from 'drizzle-orm'
 
-
 const UPLOAD_DIR = 'public/uploads/avatars'
 const MAX_SIZE = 5 * 1024 * 1024 // 5mb
 
 // Schema de validación con Zod
 const fileSchema = z
   .instanceof(File)
-  .refine((file) => file.size > 0, 'El archivo está vacío')
-  .refine((file) => file.size <= MAX_SIZE, `El archivo debe ser menor a ${MAX_SIZE / 1024 / 1024}MB`)
+  .refine(file => file.size > 0, 'El archivo está vacío')
+  .refine(file => file.size <= MAX_SIZE, `El archivo debe ser menor a ${MAX_SIZE / 1024 / 1024}MB`)
   .refine(
-    (file) => ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type),
+    file => ['image/jpeg', 'image/png', 'image/webp', 'image/gif'].includes(file.type),
     'Solo se aceptan imágenes (JPEG, PNG, WebP, GIF)'
   )
 
@@ -81,7 +80,7 @@ export default eventHandler(async (event) => {
       avatar: avatarUrl,
       filename: fileName
     }
-  } catch (error: any) {
+  } catch (error) {
     // Errores de Zod
     if (error instanceof z.ZodError) {
       throw createError({

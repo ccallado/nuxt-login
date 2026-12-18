@@ -2,6 +2,22 @@
 import { sql } from 'drizzle-orm'
 // import { db } from '../../database/db'
 
+// Fila del submenú tal como la devuelve la consulta (alias sin comillas: Postgres los pasa a minúsculas).
+interface SubmenuRow {
+  id: number
+  label: string
+  icon: string | null
+  to: string | null
+  exact: boolean
+  objreq: string | null
+  actreq: string | null
+  varreq: string | null
+  is_group_two: boolean
+  parentid: number | null
+}
+
+type SubmenuNode = SubmenuRow & { children: SubmenuNode[] }
+
 export default defineEventHandler(async (event) => {
   setHeader(event, 'Content-Type', 'application/json')
 
@@ -13,7 +29,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // Función interna para descargar tanto las pestañas principales como sus subelementos (hijos)
-  async function fetchMenuTree(path: string) {
+  async function fetchMenuTree(path: string): Promise<SubmenuRow[]> {
     // 1. Localizamos primero el ID del menú raíz (ej: '/admin/settings')
     const parentLookup = await db.execute(sql`
       WITH RECURSIVE ancestors (id, parent_id, depth, visited) AS (
@@ -46,20 +62,20 @@ export default defineEventHandler(async (event) => {
 
     // 2. CONSULTA EN CASCADA COMPLETA:
     // Seleccionamos las pestañas que cuelgan del nodo raíz O que cuelgan de un hijo del nodo raíz
-    const result = await db.execute(sql.raw(`
+    const result = await db.execute(sql`
       SELECT
         id, etiqueta as label, icon, direccion as to, true as exact, obj_req as objReq, act_req as actReq, var_req as varReq, is_group_two, parent_id as parentid
       FROM "navigation_menu"
       WHERE parent_id = ${rootId}
          OR parent_id IN (SELECT id FROM "navigation_menu" WHERE parent_id = ${rootId})
       ORDER BY display_order ASC
-    `))
+    `)
 
-    return result
+    return result as unknown as SubmenuRow[]
   }
   try {
     let lookupPath = currentPath.replace(/\/+$/, '')
-    let rawItems: any[] = []
+    let rawItems: SubmenuRow[] = []
 
     while (lookupPath) {
       rawItems = await fetchMenuTree(lookupPath)
@@ -73,25 +89,25 @@ export default defineEventHandler(async (event) => {
     if (rawItems.length === 0) return [[], []]
 
     // 3. 👑 CONSTRUCCIÓN DINÁMICA DEL ÁRBOL RECURSIVO (JS)
-    const menuMap = new Map<number, any>()
-    const processedTree: any[] = []
+    const menuMap = new Map<number, SubmenuNode>()
+    const processedTree: SubmenuNode[] = []
 
     // Mapeamos temporalmente todos los registros inicializando su array de hijos vacío
-    rawItems.forEach((item: any) => {
+    rawItems.forEach((item) => {
       // console.log({ item })
       menuMap.set(item.id, { ...item, children: [] })
     })
     // console.log({ menuMap })
     // Recorremos el mapa para anidar el registro 15 dentro del 16 si coincide el parentId
-    rawItems.forEach((item: any) => {
+    rawItems.forEach((item) => {
       // console.log({ item })
-      const mappedItem = menuMap.get(item.id)
+      const mappedItem = menuMap.get(item.id)!
       const pId = item.parentid
 
       // Si el elemento tiene un padre en este grupo (que no es la raíz global), va a su sub-array
 
       if (pId && menuMap.has(pId)) {
-        menuMap.get(pId).children.push(mappedItem)
+        menuMap.get(pId)!.children.push(mappedItem)
       } else {
         // Si no tiene padre en esta tanda, es una pestaña principal de primer nivel
         processedTree.push(mappedItem)
@@ -99,12 +115,13 @@ export default defineEventHandler(async (event) => {
       }
     })
     // 3. Clasificamos las filas en los dos grupos que exige Nuxt UI (Menú superior y Menú inferior/Documentación)
-    const grupoUno = processedTree.filter((r: any) => r.is_group_two === false)
-    const grupoDos = processedTree.filter((r: any) => r.is_group_two === true)
+    const grupoUno = processedTree.filter(r => r.is_group_two === false)
+    const grupoDos = processedTree.filter(r => r.is_group_two === true)
 
     return [grupoUno, grupoDos]
-  } catch (error: any) {
-    console.error('❌ Error al descargar submenú dinámico:', error.message)
+  } catch (error) {
+    const err = errorInfo(error)
+    console.error('❌ Error al descargar submenú dinámico:', err.message)
     return [[], []] // Fallback seguro
   }
 })

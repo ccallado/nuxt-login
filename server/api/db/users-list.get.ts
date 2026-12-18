@@ -13,8 +13,9 @@ export default defineEventHandler(async (event) => {
 
     // console.log('🛢️ [BD SERVER] Lista de usuarios extraída con éxito:', cleanUsers.length)
     return cleanUsers
-  } catch (error: any) {
-    console.error('❌ Error en query de usuarios:', error.message)
+  } catch (error) {
+    const err = errorInfo(error)
+    console.error('❌ Error en query de usuarios:', err.message)
     return []
   }
 })

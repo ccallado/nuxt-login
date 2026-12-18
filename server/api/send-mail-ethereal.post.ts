@@ -1,32 +1,13 @@
-// server/api/send-email.post.ts
-import nodemailer from 'nodemailer'
-
+// server/api/send-mail-ethereal.post.ts
+// Envío manual de correo (pruebas SMTP). Solo administradores: el resto del servidor
+// usa directamente la utilidad sendMail().
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event, 'No tienes permiso para enviar correos.')
+
+  const { to, subject, text, html } = await readBody(event)
+
   try {
-    // 1. Extraer los datos enviados desde el frontend
-    const config = useRuntimeConfig(event)
-    const body = await readBody(event)
-    const { to, subject, text, html } = body
-
-    // 2. Obtener el cliente de Resend preconfigurado por el módulo
-    const transporter = nodemailer.createTransport({
-      host: config.nodemailer.host,
-      port: Number(config.nodemailer.port),
-      secure: Number(config.nodemailer.port) === 465,
-      auth: {
-        user: config.nodemailer.auth.user,
-        pass: config.nodemailer.auth.pass
-      }
-    })
-    // 3. Enviar el correo electrónico
-    const data = await transporter.sendMail({
-      from: 'Tu Aplicación <onboarding@resend.dev>', // Modificar tras verificar dominio en Resend
-      to: [to],
-      subject: subject,
-      text: text || '',
-      html: html || `<p>${text}</p>`
-    })
-
+    const data = await sendMail(event, { to, subject, text, html })
     return { success: true, data }
   } catch (error) {
     // eslint-disable-next-line @typescript-eslint/no-explicit-any

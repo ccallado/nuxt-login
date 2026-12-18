@@ -4,6 +4,8 @@ import { pages } from '#server/db/schema'
 import { desc } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   try {
     // Recuperamos las columnas principales para el listado de control
     const allPages = await db

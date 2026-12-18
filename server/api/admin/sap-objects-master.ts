@@ -3,6 +3,8 @@ import { eq } from 'drizzle-orm'
 import { sapObjectsMaster, sapObjectFields } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   const method = event.method
 
   // 1. LISTAR OBJETOS CON SUS CAMPOS ASOCIADOS (GET)
@@ -16,8 +18,9 @@ export default defineEventHandler(async (event) => {
         ...obj,
         campos: campos.filter(c => c.objectName === obj.objectName)
       }))
-    } catch (error: any) {
-      throw createError({ statusCode: 500, message: error.message })
+    } catch (error) {
+      const err = errorInfo(error)
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 
@@ -53,11 +56,12 @@ export default defineEventHandler(async (event) => {
       }
 
       return { success: true }
-    } catch (error: any) {
-      if (error.code === '23505') {
+    } catch (error) {
+      const err = errorInfo(error)
+      if (err.code === '23505') {
         throw createError({ statusCode: 400, message: 'El objeto ya existe en el catálogo.' })
       }
-      throw createError({ statusCode: 500, message: error.message })
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 
@@ -73,8 +77,9 @@ export default defineEventHandler(async (event) => {
       await db.delete(sapObjectsMaster).where(eq(sapObjectsMaster.objectName, name))
 
       return { success: true }
-    } catch (error: any) {
-      throw createError({ statusCode: 500, message: error.message })
+    } catch (error) {
+      const err = errorInfo(error)
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 })

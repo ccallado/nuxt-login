@@ -3,6 +3,8 @@ import { masterRoles } from '#server/db/schema'
 import { eq } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   // Obtener el nombre del rol desde los parámetros de la URL
   const name = getRouterParam(event, 'name')
   if (!name) {

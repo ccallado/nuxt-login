@@ -1,33 +1,22 @@
 /* eslint-disable @typescript-eslint/no-explicit-any */
 // server/api/db/tables.ts
-// CRUD estructural sobre las tablas físicas reales de PostgreSQL (crear, listar, editar y borrar
-// columnas/tablas) usando SQL crudo contra information_schema, siguiendo el mismo patrón que
-// server/api/db/query.get.ts y server/api/db/save-form.ts (no depende del esquema tipado de Drizzle).
+// La creación de tablas genera esquema Drizzle, validación Zod y migración.
+// La edición y eliminación existentes siguen operando sobre tablas físicas de PostgreSQL.
 import { sql } from 'drizzle-orm'
+import { createDrizzleTable, createTableSchema, removeGeneratedTableFiles } from '#server/utils/create-drizzle-table'
 
 const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
 // Tablas propias del núcleo de la aplicación que jamás deben poder editarse/eliminarse desde este panel
-const PROTECTED_TABLES = new Set([
-  '_hub_migrations',
-  'account',
-  'master_roles',
-  'navigation_menu',
-  'pages',
-  'sap_object_fields',
-  'sap_objects_master',
-  'user_sessions',
-  'users',
-  'users_to_roles'
-])
+const PROTECTED_TABLES = CORE_TABLES
 
 type ColumnType = 'text' | 'integer' | 'boolean' | 'timestamp' | 'foreignkey'
 
 interface ColumnDef {
-  name: string,
-  type: ColumnType,
-  notNull?: boolean,
-  references?: { table: string, column: string },
+  name: string
+  type: ColumnType
+  notNull?: boolean
+  references?: { table: string, column: string }
   displayField?: string
 }
 
@@ -37,69 +26,70 @@ function assertValidIdentifier(name: string, label = 'identificador') {
   }
 }
 
-function sqlColumnType(type: ColumnType) {
-  switch (type) {
-    case 'text': return 'TEXT'
-    case 'integer':
-    case 'foreignkey': return 'INTEGER'
-    case 'boolean': return 'BOOLEAN'
-    case 'timestamp': return 'TIMESTAMP'
-    default: throw createError({ statusCode: 400, message: `Tipo de columna no soportado: ${type}` })
-  }
+// Tipos y valores por defecto salen de esta tabla cerrada: nunca del texto que envía el cliente.
+const COLUMN_SQL: Record<ColumnType, { type: string, defaultClause: string }> = {
+  text: { type: 'TEXT', defaultClause: `DEFAULT ''` },
+  integer: { type: 'INTEGER', defaultClause: 'DEFAULT 0' },
+  foreignkey: { type: 'INTEGER', defaultClause: 'DEFAULT 0' },
+  boolean: { type: 'BOOLEAN', defaultClause: 'DEFAULT FALSE' },
+  timestamp: { type: 'TIMESTAMP', defaultClause: 'DEFAULT NOW()' }
 }
 
-// Valor por defecto seguro cuando la columna se marca NOT NULL (evita romper filas existentes al alterar la tabla)
-function sqlDefaultFor(type: ColumnType) {
-  switch (type) {
-    case 'text': return `DEFAULT ''`
-    case 'integer':
-    case 'foreignkey': return `DEFAULT 0`
-    case 'boolean': return `DEFAULT FALSE`
-    case 'timestamp': return `DEFAULT NOW()`
-    default: return ''
+function columnSql(type: ColumnType) {
+  const definition = Object.hasOwn(COLUMN_SQL, type) ? COLUMN_SQL[type] : undefined
+  if (!definition) {
+    throw createError({ statusCode: 400, message: `Tipo de columna no soportado: ${String(type)}` })
   }
+  return definition
+}
+
+// COMMENT ON no admite parámetros ($1): se envía como literal con las comillas simples duplicadas
+// (standard_conforming_strings está activo por defecto, así que la barra invertida no escapa nada).
+function sqlStringLiteral(value: string) {
+  return sql.raw(`'${value.replaceAll('\'', '\'\'')}'`)
 }
 
 export default defineEventHandler(async (event) => {
+  // Todo el panel de tablas (listar, crear, alterar, borrar) es solo para administradores.
+  await requireAdmin(event, 'No tienes permiso para gestionar tablas.')
+
   setHeader(event, 'Content-Type', 'application/json')
   const method = event.method
 
   // 1. LISTAR TODAS LAS TABLAS FÍSICAS DE POSTGRES CON SUS COLUMNAS (GET)
   if (method === 'GET') {
     try {
-      const tablesResult = await db.execute(sql.raw(`
+      const tablesResult = await db.execute(sql`
         SELECT table_name
         FROM information_schema.tables
         WHERE table_schema = 'public'
           AND table_type = 'BASE TABLE'
         ORDER BY table_name ASC
-      `))
+      `)
       const tableNames = (tablesResult as unknown as { table_name: string }[]).map(r => r.table_name)
 
       if (tableNames.length === 0) return []
 
-      const inList = tableNames.map(t => `'${t.replace(/'/g, '\'\'')}'`).join(', ')
-
-      const columnsResult = await db.execute(sql.raw(`
+      const columnsResult = await db.execute(sql`
         SELECT table_name, column_name, data_type, is_nullable, column_default
         FROM information_schema.columns
-        WHERE table_schema = 'public' AND table_name IN (${inList})
+        WHERE table_schema = 'public' AND table_name IN ${tableNames}
         ORDER BY table_name ASC, ordinal_position ASC
-      `))
+      `)
       const columnRows = (columnsResult as any).rows || columnsResult || []
 
-      const pkResult = await db.execute(sql.raw(`
+      const pkResult = await db.execute(sql`
         SELECT tc.table_name, kcu.column_name
         FROM information_schema.table_constraints tc
         JOIN information_schema.key_column_usage kcu
           ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
         WHERE tc.constraint_type = 'PRIMARY KEY' AND tc.table_schema = 'public'
-          AND tc.table_name IN (${inList})
-      `))
+          AND tc.table_name IN ${tableNames}
+      `)
       const pkRows = (pkResult as any).rows || pkResult || []
 
       // Consultar foreign keys existentes
-      const fkResult = await db.execute(sql.raw(`
+      const fkResult = await db.execute(sql`
         SELECT
           tc.table_name,
           kcu.column_name,
@@ -111,20 +101,20 @@ export default defineEventHandler(async (event) => {
         JOIN information_schema.constraint_column_usage ccu
           ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema
         WHERE tc.constraint_type = 'FOREIGN KEY' AND tc.table_schema = 'public'
-          AND tc.table_name IN (${inList})
-      `))
+          AND tc.table_name IN ${tableNames}
+      `)
       const fkRows = (fkResult as any).rows || fkResult || []
 
       // Consultar displayField desde comentarios de columna (pg_catalog.col_description)
       // Usa la OID de pg_class y se une por nombre + esquema para evitar ambigüedad
-      const commentResult = await db.execute(sql.raw(`
+      const commentResult = await db.execute(sql`
         SELECT c.table_name, c.column_name, pg_catalog.col_description(cl.oid, c.ordinal_position) AS comment
         FROM information_schema.columns c
         JOIN pg_catalog.pg_class cl ON cl.relname = c.table_name
         JOIN pg_catalog.pg_namespace ns ON ns.oid = cl.relnamespace
-        WHERE c.table_schema = 'public' AND c.table_name IN (${inList})
+        WHERE c.table_schema = 'public' AND c.table_name IN ${tableNames}
           AND ns.nspname = 'public'
-      `))
+      `)
       const commentRows = (commentResult as any).rows || commentResult || []
 
       return tableNames.map((tableName: string) => ({
@@ -155,51 +145,49 @@ export default defineEventHandler(async (event) => {
 
   // 2. CREAR UNA NUEVA TABLA (POST)
   if (method === 'POST') {
-    const body = await readBody(event)
-    const tableName = String(body.tableName || '').toLowerCase().trim()
-    const columns = Array.isArray(body.columns) ? body.columns as ColumnDef[] : []
-
-    if (!tableName || columns.length === 0) {
-      throw createError({ statusCode: 400, message: 'Debes indicar el nombre de la tabla y al menos una columna.' })
-    }
-    assertValidIdentifier(tableName, 'nombre de tabla')
-
-    const columnDefinitions = [`"id" SERIAL PRIMARY KEY`]
-    const foreignKeyDefinitions: string[] = []
-    const commentStatements: string[] = []
-    for (const col of columns) {
-      if (col.name === 'id' || !col.name) continue
-      assertValidIdentifier(col.name, 'nombre de columna')
-      let line = `"${col.name}" ${sqlColumnType(col.type)}`
-      if (col.notNull) line += ` NOT NULL ${sqlDefaultFor(col.type)}`
-      columnDefinitions.push(line)
-      // 👑 FOREIGN KEY: Si la columna tiene una referencia, la añadimos a la lista de FK
-      if (col.references?.table && col.references?.column) {
-        foreignKeyDefinitions.push(
-          `FOREIGN KEY ("${col.name}") REFERENCES "${col.references.table}"("${col.references.column}")`
-        )
-      }
-      // 👑 DISPLAY FIELD: Persistir el campo de visualización como comentario de columna
-      if (col.displayField) {
-        commentStatements.push(`COMMENT ON COLUMN "${tableName}"."${col.name}" IS '${col.displayField}'`)
-      }
+    if (!import.meta.dev) {
+      throw createError({
+        statusCode: 403,
+        message: 'La creación de tablas y archivos de migración solo está disponible en desarrollo local.'
+      })
     }
 
-    // Añadir las foreign key definitions después de las columnas
-    if (foreignKeyDefinitions.length > 0) {
-      columnDefinitions.push(...foreignKeyDefinitions)
+    const parsed = createTableSchema.safeParse(await readBody(event))
+    if (!parsed.success) {
+      throw createError({
+        statusCode: 400,
+        message: parsed.error.issues.map(issue => issue.message).join(' ')
+      })
+    }
+
+    const { tableName } = parsed.data
+    if (PROTECTED_TABLES.has(tableName)) {
+      throw createError({ statusCode: 403, message: `El nombre "${tableName}" está reservado por el sistema.` })
+    }
+
+    const existing = await db.execute(sql`
+      SELECT table_name
+      FROM information_schema.tables
+      WHERE table_schema = 'public' AND table_name = ${tableName}
+      LIMIT 1
+    `)
+    if (Array.isArray(existing) && existing.length > 0) {
+      throw createError({ statusCode: 409, message: `La tabla "${tableName}" ya existe en PostgreSQL.` })
     }
 
     try {
-      await db.execute(sql.raw(`CREATE TABLE "${tableName}" (${columnDefinitions.join(', ')})`))
-      // Persistir comentarios de displayField
-      for (const stmt of commentStatements) {
-        await db.execute(sql.raw(stmt))
+      const result = await createDrizzleTable(parsed.data)
+      return {
+        success: true,
+        message: `Tabla "${tableName}" creada con Drizzle y migración aplicada.`,
+        ...result
       }
-      return { success: true, message: `Tabla "${tableName}" creada con éxito en PostgreSQL.` }
-    } catch (error: any) {
-      console.error('❌ Error al crear la tabla:', error.message)
-      throw createError({ statusCode: 500, message: error.message || 'Error al crear la tabla.' })
+    } catch (error) {
+      console.error('❌ Error al crear la tabla con Drizzle:', error)
+      throw createError({
+        statusCode: 500,
+        message: error instanceof Error ? error.message : 'Error al crear la tabla con Drizzle.'
+      })
     }
   }
 
@@ -223,45 +211,50 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, message: 'No hay cambios que aplicar.' })
     }
 
+    // Validamos toda la petición antes de ejecutar nada, para no dejar la tabla a medias.
+    const columnsToAdd = addColumns.filter(col => col?.name && col.name !== 'id')
+    for (const col of columnsToAdd) {
+      assertValidIdentifier(col.name, 'nombre de columna')
+      columnSql(col.type)
+      if (col.references) {
+        assertValidIdentifier(String(col.references.table ?? ''), 'tabla de referencia')
+        assertValidIdentifier(String(col.references.column ?? ''), 'columna de referencia')
+      }
+      if (col.displayField !== undefined && (typeof col.displayField !== 'string' || col.displayField.length > 255 || col.displayField.includes('\0'))) {
+        throw createError({ statusCode: 400, message: `El campo de visualización de "${col.name}" no es válido.` })
+      }
+    }
+    const columnsToDrop = dropColumns.filter(colName => colName && colName !== 'id')
+    for (const colName of columnsToDrop) {
+      assertValidIdentifier(String(colName), 'nombre de columna')
+    }
+
+    const table = sql.identifier(tableName)
+
     try {
-      const columnDefinitions: string[] = []
-      const foreignKeyDefinitions: string[] = []
-      const commentStatements: string[] = []
-      for (const col of addColumns) {
-        if (!col.name || col.name === 'id') continue
-        assertValidIdentifier(col.name, 'nombre de columna')
-        let line = `ADD COLUMN "${col.name}" ${sqlColumnType(col.type)}`
-        if (col.notNull) line += ` NOT NULL ${sqlDefaultFor(col.type)}`
-        columnDefinitions.push(line)
-        // 👑 Foreign Key: Si la columna tiene una referencia, la añadimos a la lista de FK
+      for (const colName of columnsToDrop) {
+        await db.execute(sql`ALTER TABLE ${table} DROP COLUMN ${sql.identifier(colName)}`)
+      }
+
+      // Definiciones de columnas nuevas
+      if (columnsToAdd.length > 0) {
+        const definitions = columnsToAdd.map((col) => {
+          const { type, defaultClause } = columnSql(col.type)
+          const notNull = col.notNull === true ? sql.raw(` NOT NULL ${defaultClause}`) : sql.raw('')
+          return sql`ADD COLUMN ${sql.identifier(col.name)} ${sql.raw(type)}${notNull}`
+        })
+        await db.execute(sql`ALTER TABLE ${table} ${sql.join(definitions, sql`, `)}`)
+      }
+
+      for (const col of columnsToAdd) {
+        // 👑 Foreign Key: Si la columna tiene una referencia, la añadimos
         if (col.references?.table && col.references?.column) {
-          foreignKeyDefinitions.push(
-            `ADD CONSTRAINT "fk_${tableName}_${col.name}" FOREIGN KEY ("${col.name}") REFERENCES "${col.references.table}"("${col.references.column}")`
-          )
+          await db.execute(sql`ALTER TABLE ${table} ADD CONSTRAINT ${sql.identifier(`fk_${tableName}_${col.name}`)} FOREIGN KEY (${sql.identifier(col.name)}) REFERENCES ${sql.identifier(col.references.table)} (${sql.identifier(col.references.column)})`)
         }
         // 👑 DISPLAY FIELD: Persistir el campo de visualización como comentario de columna
         if (col.displayField) {
-          commentStatements.push(`COMMENT ON COLUMN "${tableName}"."${col.name}" IS '${col.displayField}'`)
+          await db.execute(sql`COMMENT ON COLUMN ${table}.${sql.identifier(col.name)} IS ${sqlStringLiteral(col.displayField)}`)
         }
-      }
-
-      for (const colName of dropColumns) {
-        if (!colName || colName === 'id') continue
-        assertValidIdentifier(colName, 'nombre de columna')
-        await db.execute(sql.raw(`ALTER TABLE "${tableName}" DROP COLUMN "${colName}"`))
-      }
-
-      // Ejecutar las definiciones de columnas
-      if (columnDefinitions.length > 0) {
-        await db.execute(sql.raw(`ALTER TABLE "${tableName}" ${columnDefinitions.join(', ')}`))
-      }
-      // Ejecutar las definiciones de foreign keys
-      for (const fk of foreignKeyDefinitions) {
-        await db.execute(sql.raw(`ALTER TABLE "${tableName}" ${fk}`))
-      }
-      // Persistir comentarios de displayField
-      for (const stmt of commentStatements) {
-        await db.execute(sql.raw(stmt))
       }
 
       return { success: true, message: `Tabla "${tableName}" actualizada con éxito.` }
@@ -286,8 +279,13 @@ export default defineEventHandler(async (event) => {
     }
 
     try {
-      await db.execute(sql.raw(`DROP TABLE IF EXISTS "${tableName}"`))
-      return { success: true, message: `Tabla "${tableName}" eliminada con éxito.` }
+      await db.execute(sql`DROP TABLE IF EXISTS ${sql.identifier(tableName)}`)
+      const removedFiles = await removeGeneratedTableFiles(tableName)
+      return {
+        success: true,
+        message: `Tabla "${tableName}" eliminada con éxito.`,
+        removedFiles
+      }
     } catch (error: any) {
       console.error('❌ Error al eliminar la tabla:', error.message)
       throw createError({ statusCode: 500, message: error.message || 'Error al eliminar la tabla.' })

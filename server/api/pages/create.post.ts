@@ -7,6 +7,8 @@ import { eq } from 'drizzle-orm'
 import { z } from 'zod' // ◄— Asegúrate de importar 'z'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   const body = await readBody(event)
 
   // 1. Validar el cuerpo de la petición contra el esquema de Zod

@@ -4,6 +4,8 @@ import { pages } from '#server/db/schema'
 import { eq } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   // 1. Obtener el ID de los parámetros de la URL
   const id = getRouterParam(event, 'id')
 
@@ -32,12 +34,12 @@ export default defineEventHandler(async (event) => {
 
     // 4. Devolver la fila completa (slug, title, meta y content) al frontend
     return page
-
-  } catch (error: any) {
+  } catch (error) {
+    const err = errorInfo(error)
     console.error('Error al recuperar página por ID:', error)
     throw createError({
-      statusCode: error.statusCode || 500,
-      message: error.message || 'Error interno al leer el registro desde PostgreSQL.'
+      statusCode: err.statusCode || 500,
+      message: err.message || 'Error interno al leer el registro desde PostgreSQL.'
     })
   }
 })

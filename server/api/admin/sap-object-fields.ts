@@ -3,14 +3,17 @@ import { eq, and } from 'drizzle-orm'
 import { sapObjectFields } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   const method = event.method
 
   // 1. LISTAR TODOS LOS CAMPOS (GET)
   if (method === 'GET') {
     try {
       return await db.select().from(sapObjectFields)
-    } catch (error: any) {
-      throw createError({ statusCode: 500, message: error.message })
+    } catch (error) {
+      const err = errorInfo(error)
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 
@@ -31,12 +34,13 @@ export default defineEventHandler(async (event) => {
       })
 
       return { success: true }
-    } catch (error: any) {
+    } catch (error) {
+      const err = errorInfo(error)
       // Control de duplicados en clave primaria compuesta
-      if (error.code === '23505') {
+      if (err.code === '23505') {
         throw createError({ statusCode: 400, message: 'Ese campo ya existe en este objeto SAP.' })
       }
-      throw createError({ statusCode: 500, message: error.message })
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 
@@ -60,8 +64,9 @@ export default defineEventHandler(async (event) => {
       )
 
       return { success: true }
-    } catch (error: any) {
-      throw createError({ statusCode: 500, message: error.message })
+    } catch (error) {
+      const err = errorInfo(error)
+      throw createError({ statusCode: 500, message: err.message })
     }
   }
 })

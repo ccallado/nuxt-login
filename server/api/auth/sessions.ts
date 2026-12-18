@@ -6,13 +6,12 @@ export default defineEventHandler(async (event) => {
   // 1. CONTROL DE ACCESO
   const config = useRuntimeConfig()
   const intervaloExpiracion = config.public.intervaloSesionesInactivas
-  const session = await getUserSession(event)
-  if (!session?.user) throw createError({ statusCode: 401, message: 'No autorizado' })
-
   const method = getMethod(event)
 
   // 📋 MÉTODO GET: Listar dispositivos activos con Drizzle ORM estricto
   if (method === 'GET') {
+    // Lista las sesiones de todos los usuarios: solo administradores.
+    await requireAdmin(event, 'No tienes permiso para gestionar sesiones.')
     await cleanupInactiveSessions(intervaloExpiracion)
 
     // 👑 3. CONSULTA RELACIONAL ADAPTADA A SESSIONS-COMP.VUE
@@ -47,10 +46,18 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, message: 'Falta el ID de la sesión' })
     }
 
+    // Cualquier usuario puede cerrar su propia sesión (logout); las de otros, solo un administrador.
+    const user = await requireSessionUser(event)
+    if (targetSessionId !== user.sessionId) {
+      await requireAdmin(event, 'No tienes permiso para gestionar sesiones.')
+    }
+
     await db
       .delete(userSessions)
       .where(eq(userSessions.id, targetSessionId))
 
     return { success: true, message: 'Sesión cerrada correctamente' }
   }
+
+  throw createError({ statusCode: 405, message: 'Método no permitido.' })
 })

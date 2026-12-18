@@ -1,6 +1,6 @@
 // server/api/admin/assign-roles.post.ts
 import { usersToRoles, users } from '#server/db/schema'
-import { eq, sql } from 'drizzle-orm'
+import { eq, inArray, sql } from 'drizzle-orm'
 import { z } from 'zod'
 
 const assignSchema = z.object({
@@ -9,6 +9,8 @@ const assignSchema = z.object({
 })
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   const body = await readBody(event)
   const { userId, roles } = assignSchema.parse(body)
 
@@ -41,22 +43,19 @@ export default defineEventHandler(async (event) => {
     // y actualiza su 'auth_updated_at' en bloque dentro de la misma transacción.
     if (roles.length > 0) {
       try {
-        // Formateamos los strings de forma segura para la sintaxis IN de Postgres: ('Z_ADMIN','Z_USER')
-        const rolesFormatted = roles.map(r => `'${r}'`).join(',')
-
-        await tx.execute(sql.raw(`
-          UPDATE "users"
-          SET "auth_updated_at" = NOW()
-          WHERE "id" IN (
-            SELECT "user_id"
-            FROM "users_to_roles"
-            WHERE "role_name" IN (${rolesFormatted})
-          );
-        `))
+        // Subconsulta parametrizada: los nombres de rol viajan como parámetros, no como texto SQL.
+        await tx.update(users)
+          .set({ authUpdatedAt: sql`NOW()` })
+          .where(inArray(
+            users.id,
+            tx.select({ userId: usersToRoles.userId })
+              .from(usersToRoles)
+              .where(inArray(usersToRoles.roleName, roles))
+          ))
 
         console.log(`✨ [CASCADA OK] Reloj sync actualizado para todos los usuarios vinculados a: [${roles.join(', ')}]`)
-      } catch (cascadeErr: any) {
-        console.warn('⚠️ No se pudo propagar la cascada por tabla intermedia:', cascadeErr.message)
+      } catch (cascadeErr) {
+        console.warn('⚠️ No se pudo propagar la cascada por tabla intermedia:', errorInfo(cascadeErr).message)
       }
     }
   })

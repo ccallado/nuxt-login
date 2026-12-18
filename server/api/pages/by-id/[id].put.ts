@@ -6,6 +6,8 @@ import { pages } from '#server/db/schema'
 import { createPageSchema } from '#shared/zod/page.schema'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   // 1. Capturar el ID único de la página desde los parámetros de la URL
   const id = getRouterParam(event, 'id')
 

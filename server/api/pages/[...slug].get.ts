@@ -4,6 +4,8 @@ import { pages } from '../../db/schema'
 import { eq } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
+  const user = await requireSessionUser(event)
+
   // 1. Forzar a que la respuesta del servidor sea estrictamente un JSON
   setHeader(event, 'Content-Type', 'application/json')
 
@@ -32,14 +34,19 @@ export default defineEventHandler(async (event) => {
       })
     }
 
-    // 3. Devolvemos el registro limpio (Drizzle row object)
-    return page
+    // 3. Misma comprobación de permisos (obj_req/act_req/var_req) que el middleware del cliente
+    if (!canOpenPage(user, page.meta ?? null)) {
+      throw createError({ statusCode: 403, message: 'No tienes permiso para ver esta página.' })
+    }
 
-  } catch (error: any) {
-    console.error('❌ Error crítico en Drizzle:', error.message)
+    // 4. Devolvemos el registro limpio (Drizzle row object)
+    return page
+  } catch (error) {
+    const err = errorInfo(error)
+    console.error('❌ Error crítico en Drizzle:', err.message)
     throw createError({
-      statusCode: error.statusCode || 500,
-      message: error.message || 'Error al conectar con la base de datos Postgres.'
+      statusCode: err.statusCode || 500,
+      message: err.message || 'Error al conectar con la base de datos Postgres.'
     })
   }
 })

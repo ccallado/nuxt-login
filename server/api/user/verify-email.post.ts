@@ -68,7 +68,7 @@ export default defineEventHandler(async (event) => {
     return {
       mail: verifiedUser.email
     }
-  } catch (error) {
+  } catch {
     throw createError({
       statusCode: 400,
       message: 'Invalid or expired token'

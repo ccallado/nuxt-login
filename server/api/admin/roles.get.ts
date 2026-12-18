@@ -4,6 +4,8 @@ import { masterRoles, users, usersToRoles } from '#server/db/schema'
 import { eq, asc } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event)
+
   // 1. Obtener todos los Roles Maestros
   const rolesList = await db.select().from(masterRoles)
 

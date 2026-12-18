@@ -1,5 +1,7 @@
 // server/api/send-email.post.ts
 export default defineEventHandler(async (event) => {
+  await requireAdmin(event, 'No tienes permiso para enviar correos.')
+
   try {
     // 1. Extraer los datos enviados desde el frontend
     const body = await readBody(event)
@@ -18,10 +20,11 @@ export default defineEventHandler(async (event) => {
     })
 
     return { success: true, data }
-  } catch (error: any) {
+  } catch (error) {
+    const err = errorInfo(error)
     throw createError({
-      statusCode: error.statusCode || 500,
-      message: error.message || 'Error al procesar el envío de correo.'
+      statusCode: err.statusCode || 500,
+      message: err.message || 'Error al procesar el envío de correo.'
     })
   }
 })

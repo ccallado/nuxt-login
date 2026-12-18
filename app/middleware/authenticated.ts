@@ -1,5 +1,16 @@
+// Páginas a las que se llega desde un enlace de correo, con o sin sesión iniciada.
+const PUBLIC_PATHS = new Set([
+  '/auth/forgot-password',
+  '/auth/change-password',
+  '/auth/verifica-email'
+])
+
 export default defineNuxtRouteMiddleware(async (to) => {
+  if (PUBLIC_PATHS.has(to.path)) return
+
   const { user, loggedIn, fetch: refreshSession } = useUserSession()
+  // En SSR, $fetch no reenvía las cookies del navegador: useRequestFetch sí.
+  const requestFetch = useRequestFetch()
 
   // console.log({ aut: user.value?.authorizations })
   // 1. CONTROL DE ACCESO GLOBAL (Siempre al principio)
@@ -26,7 +37,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
 
     try {
       // Llamamos a tu API real de public.pages
-      const freshPage = await $fetch<any>(`/api/pages/${cleanSlug}`)
+      const freshPage = await requestFetch<{ meta?: { obj_req?: string, act_req?: string, var_req?: string } | null }>(`/api/pages/${cleanSlug}`)
 
       if (freshPage?.meta) {
         // Almacenamos la definición en la ruta para que la pantalla [...slug].vue no tenga que volver a descargarla
@@ -40,7 +51,12 @@ export default defineNuxtRouteMiddleware(async (to) => {
         console.log(`🔒 [SEGURIDAD] Ruta dinámica /${cleanSlug} blindada asíncronamente con: ${freshPage.meta.obj_req}`)
       }
     } catch (err) {
-      console.warn('⚠️ No se pudieron validar los metadatos de seguridad dinámicos de Postgres.')
+      // Si la página no existe, [...slug].vue muestra su propio 404.
+      // Cualquier otro fallo deniega el acceso en vez de dejar pasar sin comprobar permisos.
+      if ((err as { statusCode?: number })?.statusCode !== 404) {
+        console.warn('⚠️ No se pudieron validar los metadatos de seguridad dinámicos de Postgres.')
+        return navigateTo('/unauthorized')
+      }
     }
   }
 
@@ -51,7 +67,7 @@ export default defineNuxtRouteMiddleware(async (to) => {
 
   // 3. SINCRONIZACIÓN EN CALIENTE / TIEMPO REAL (Postgresql)
   try {
-    const syncCheck = await $fetch<{ mustRefresh: boolean }>('/api/auth/sync-check', {
+    const syncCheck = await requestFetch<{ mustRefresh: boolean }>('/api/auth/sync-check', {
       credentials: 'include'
     })
 
