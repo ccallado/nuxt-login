@@ -232,6 +232,9 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
       }
     }
 
+    // Sin URL propia ni ningún hijo autorizado con URL, el elemento no lleva a ningún sitio: se oculta.
+    if (!processedItem.to) return []
+
     return [processedItem]
   })
 }

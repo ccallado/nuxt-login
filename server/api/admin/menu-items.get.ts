@@ -28,10 +28,11 @@ export default defineEventHandler(async (event) => {
       : undefined
 
     // Árbol de elementos (recursivo para submenús). Si el padre no es visible, tampoco sus hijos.
+    // Un elemento sin URL y sin hijos visibles no lleva a ningún sitio: se omite.
     const buildTree = (parentId: number | null, isGroupTwoBlock: boolean): MenuNode[] => {
       return visibleItems
         .filter(item => item.parentId === parentId && item.isGroupTwo === isGroupTwoBlock)
-        .map((item) => {
+        .flatMap((item): MenuNode[] => {
           const node: MenuNode = {
             label: item.etiqueta,
             icon: item.icon || undefined,
@@ -44,13 +45,14 @@ export default defineEventHandler(async (event) => {
           }
 
           const hijos = buildTree(item.id, isGroupTwoBlock)
+          if (!item.direccion && hijos.length === 0) return []
           if (hijos.length > 0) {
             node.children = hijos
             node.type = 'trigger' // Requerido por Nuxt UI para menús desplegables
             node.defaultOpen = true
           }
 
-          return node
+          return [node]
         })
     }
 

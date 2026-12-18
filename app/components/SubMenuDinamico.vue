@@ -54,6 +54,9 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
       processedChildren = processMenuItems(item.children)
     }
 
+    // Sin URL ni hijos autorizados, la pestaña no lleva a ningún sitio: se oculta.
+    if (!item.to && !processedChildren?.length) return []
+
     return [{
       label: item.label,
       icon: item.icon,
