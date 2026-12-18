@@ -88,6 +88,14 @@ export default defineEventHandler(async (event) => {
 
     if (rawItems.length === 0) return [[], []]
 
+    // Misma regla que el menú lateral (server/utils/menu-access.ts): sin objeto se ve siempre;
+    // con objeto hace falta la autorización. Si un elemento no se ve, tampoco sus hijos.
+    const { user } = await getUserSession(event)
+    const hiddenIds = new Set(rawItems
+      .filter(item => !canSeeMenuItem(user, { objReq: item.objreq, actReq: item.actreq, varReq: item.varreq }))
+      .map(item => item.id))
+    rawItems = rawItems.filter(item => !hiddenIds.has(item.id) && !(item.parentid !== null && hiddenIds.has(item.parentid)))
+
     // 3. 👑 CONSTRUCCIÓN DINÁMICA DEL ÁRBOL RECURSIVO (JS)
     const menuMap = new Map<number, SubmenuNode>()
     const processedTree: SubmenuNode[] = []

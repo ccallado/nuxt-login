@@ -5,11 +5,12 @@ import { useRoute } from 'vue-router'
 import type { NavigationMenuItem } from '@nuxt/ui'
 import { useSAPAuth } from '~/composables/useSAPAuth'
 
-// Extendemos el tipo nativo para dar soporte a tus propiedades de SAP de Postgres
+// Extendemos el tipo nativo con las restricciones SAP de navigation_menu
+// (la consulta las devuelve en minúsculas: objreq, actreq, varreq)
 interface CustomNavigationItem extends NavigationMenuItem {
-  objReq?: string
-  actReq?: string
-  varReq?: string
+  objreq?: string | null
+  actreq?: string | null
+  varreq?: string | null
   children?: CustomNavigationItem[]
 }
 
@@ -30,18 +31,14 @@ const { data: dbSubMenu } = await useAsyncData(
   { watch: [() => route.path, user] }
 )
 
-// Función recursiva para filtrar dinámicamente según checkAuthority de SAP
+// Función recursiva para filtrar según checkAuthority de SAP.
+// El servidor ya filtra con la misma regla que el menú lateral; aquí se repite con la sesión del navegador
+// (por ejemplo, justo después de cambiar las autorizaciones).
 function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
   return items.flatMap((item) => {
-    // console.log({ item })
-    const hasNoRestrictions = !item.objreq && !item.actreq && !item.varreq
+    // Sin objeto de autorización se ve siempre; con objeto, actividad por defecto 03.
     const orgFilters = item.varreq ? { FIELD: item.varreq } : undefined
-
-    const isAuthorized = hasNoRestrictions || checkAuthority(
-      item.objreq ?? '',
-      item.actreq ?? '',
-      orgFilters
-    )
+    const isAuthorized = !item.objreq || checkAuthority(item.objreq, item.actreq || '03', orgFilters)
 
     if (!isAuthorized) return []
 
