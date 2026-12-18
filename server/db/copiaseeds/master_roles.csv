@@ -1,4 +1,0 @@
-Z_ADMIN,Administración,"[{'"object'":'"ADMIN'",'"fields'":{'"ACTVT'":['"*'"],'"ROLES'":['"*'"],'"USUARIOS'":['"*'"]}}]"
-Z_USER,Usuario,"[{'"object'":'"USUARIO'",'"fields'":{'"ACTVT'":['"01'"]}}]"
-Z_NUEVO,nuevo,"[{'"object'":'"USUARIO'",'"fields'":{'"ACTVT'":['"03'"]}}]"
-Z_PROPIEDADES,Propiedades,"[{'"object'":'"PROPIEDADES'",'"fields'":{'"ACTVT'":['"01'"]}}]"

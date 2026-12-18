@@ -10,8 +10,7 @@ export interface MailInput {
 
 /**
  * Envía un correo con la configuración SMTP de `runtimeConfig.nodemailer`.
- * Se llama directamente desde el servidor: antes se hacía un $fetch a
- * /api/send-mail-ethereal, que obligaba a dejar ese endpoint abierto a cualquiera.
+ * Se llama directamente desde el servidor; no hay endpoint público para enviar correos.
  */
 export async function sendMail(event: H3Event, { to, subject, html, text }: MailInput) {
   const mailConfig = useRuntimeConfig(event).nodemailer

@@ -2,7 +2,7 @@
 import { navigationIconBundleNames } from './shared/utils/navigation-icons'
 
 export default defineNuxtConfig({
-  modules: ['@nuxt/eslint', '@nuxt/ui', 'nuxt-auth-utils', '@nuxthub/core', 'nuxt-nodemailer', 'nuxt-resend'],
+  modules: ['@nuxt/eslint', '@nuxt/ui', 'nuxt-auth-utils', '@nuxthub/core', 'nuxt-nodemailer'],
   devtools: {
     enabled: true
   },

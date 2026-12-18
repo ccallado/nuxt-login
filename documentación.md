@@ -45,7 +45,6 @@ CI (`.github/workflows/ci.yml`) ejecuta lint, typecheck y tests en cada push.
 | `NUXT_SECRET_JWT_KEY` | Firma de los enlaces de verificación de correo y de recuperación de contraseña |
 | `APP_URL` | URL pública, usada en los enlaces de los correos |
 | `NUXT_NODEMAILER_HOST`, `_PORT`, `_AUTH_USER`, `_AUTH_PASS` | Servidor SMTP |
-| `NUXT_RESEND_API_KEY` | Envío por Resend (endpoint de prueba `/api/send-mail`) |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID` / `_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` | Inicio de sesión con GitHub y Google |
 | `NUXT_PUBLIC_INTERVALO_TIEMPO_SESIONES` | Cada cuántos ms el cliente comprueba la sesión (por defecto 20000) |
 | `NUXT_PUBLIC_INTERVALO_SESIONES_INACTIVAS` | Tiempo tras el que una sesión inactiva se cierra (por defecto `30 minutes`) |
