@@ -1,121 +1,76 @@
-import { loginSchema } from '#shared/zod/login.schema'
 import { eq } from 'drizzle-orm'
 import { users, account } from '#server/db/schema'
 import bcrypt from 'bcryptjs'
-// import { email } from "zod"
-import jwt from 'jsonwebtoken'
+import { z } from 'zod'
+
+// El registro solo admite correos (el esquema del login admite además 'ADMIN').
+const registerSchema = z.object({
+  email: z.email('Introduce un correo válido'),
+  password: z.string('Password is required').min(6, 'Must be at least 6 characters')
+})
+
+// Misma respuesta exista o no el correo: el registro no revela qué cuentas hay.
+const RESPONSE = { message: 'Si el correo es válido, recibirás un enlace para verificarlo.' }
+
+/** Nombre de usuario a partir del correo, sin permitir 'ADMIN' (el login por nombre lo reserva al administrador). */
+function usernameFromEmail(email: string) {
+  const base = email.split('@')[0] || 'usuario'
+  return base.toUpperCase() === 'ADMIN' ? `${base}_usuario` : base
+}
 
 export default eventHandler(async (event) => {
-  const { email, password } = await readValidatedBody(event, loginSchema.parse)
+  hitRateLimit(event, `register:ip:${clientIp(event)}`, 5, HOUR)
 
-  const user = await db.select().from(users).where(eq(users.email, email)).limit(1)
+  const { email, password } = await readValidatedBody(event, registerSchema.parse)
 
-  if (user.length != 0) {
-    throw createError({
-      statusCode: 400,
-      message: 'User already exists'
-    })
+  const [existing] = await db.select({ id: users.id }).from(users).where(eq(users.email, email)).limit(1)
+  if (existing) {
+    // No se envía nada: así nadie puede usar el registro para mandar correos a cuentas ajenas.
+    // Si la cuenta no está verificada, su dueño recibe el enlace al iniciar sesión con su contraseña.
+    return RESPONSE
   }
 
   const hashedPassword = await bcrypt.hash(password, 10)
+  const username = usernameFromEmail(email)
 
   try {
-    // 1. Iniciamos una transacción para seguridad de los datos
+    // Usuario y cuenta en la misma transacción: si falla una inserción, no queda nada a medias.
     await db.transaction(async (tx) => {
-      // 2. Alta de usuario tabla principal (dentro de la transacción: si falla la cuenta, no queda el usuario a medias)
       const [newUser] = await tx.insert(users).values({
-        name: email.split('@')[0] || 'usuario',
-        email: email,
+        name: username,
+        email,
         emailVerified: false,
         password: hashedPassword,
         avatar: '',
         bio: '',
-        nombre: email.split('@')[0]
-        // createdAt: new Date().getTime()
+        nombre: username
       }).returning({ insertedId: users.id })
+
       if (!newUser) {
         throw createError({ statusCode: 500, message: 'No se pudo crear el usuario.' })
       }
-      // 3. Inserta Account
-      const [newAccount] = await tx.insert(account).values({
-        userId: newUser.insertedId, // Aquí vinculamos ambas tablas
+
+      await tx.insert(account).values({
+        userId: newUser.insertedId,
         provider: 'email',
         providerAccountId: email,
         emailVerified: false
-      }).returning()
-
-      return { user: newUser, account: newAccount }
+      })
     })
   } catch (error) {
-    console.error('Error al guardar en la base de datos:', error)
+    // Dos registros simultáneos con el mismo correo: el segundo choca con la restricción única.
+    if (errorInfo(error).code === '23505') return RESPONSE
+    console.error('Error al guardar el usuario:', errorInfo(error).message)
+    throw createError({ statusCode: 500, message: 'No se pudo completar el registro.' })
   }
-
-  const config = useRuntimeConfig()
-
-  // Generar un token JWT para verificar el email
-  const token = jwt.sign(
-    { email: email },
-    config.secretJwtKey,
-    { expiresIn: '15m' }
-  )
 
   try {
-    // URL de reset
-    const resetUrl = `${appBaseUrl(event)}/auth/verifica-email?token=${token}`
-
-    // Enviar el email de restablecimiento de contraseña
-    // const { sendMail } = useNodeMailer()
-    // sendMail({
-    //   to: email,
-    //   subject: 'Verificación de email web mia',
-    //   html: `
-    //   <div style="font-family: Arial, sans-serif; max-width 600px; margin: 0 auto;">
-    //     <h2>Verificación de email</h2>
-    //     <p>Te has dado de alta en la web mia. Pulsa el enlace para verificar el correo:</p>
-    //     <div style="text-align: center; martin: 30px 0;">
-    //       <a href="${resetUrl}" style="background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">
-    //       Verificar Email
-    //       </a>
-    //     </div>
-    //     <p><strong>Este enlace expira en 15 minutos.</strong></p>
-    //     <p>Si tu no lo has solicitado, por favor ignora este correo</p>
-    //     <hr>
-    //     <p style="color: #666; font-size: 12px;">
-    //       Si el botón no funciona, copia y pega este enlace: ${resetUrl}
-    //     </p>
-    //   </div>`
-    // })
-    await sendMail(event, {
-      to: email,
-      subject: 'Verificación de email web mia',
-      html: `
-        <div style="font-family: Arial, sans-serif; max-width 600px; margin: 0 auto;">
-          <h2>Verificación de email</h2>
-          <p>Te has dado de alta en la web mia. Pulsa el enlace para verificar el correo:</p>
-          <div style="text-align: center; martin: 30px 0;">
-            <a href="${resetUrl}" style="background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">
-            Verificar Email
-            </a>
-          </div>
-          <p><strong>Este enlace expira en 15 minutos.</strong></p>
-          <p>Si tu no lo has solicitado, por favor ignora este correo</p>
-          <hr>
-          <p style="color: #666; font-size: 12px;">
-            Si el botón no funciona, copia y pega este enlace: ${resetUrl}
-          </p>
-        </div>`
-    })
-
-    return { message: 'Si el correo existe, recibirás un correo para verificar tu propiedad.' }
-  } catch {
-    throw createError({
-      statusCode: 404,
-      message: 'Error de base de datos'
-    })
-    // console.log(error)
+    hitRateLimit(event, `verification-mail:${email.toLowerCase()}`, 3, HOUR)
+    await sendVerificationEmail(event, email)
+  } catch (error) {
+    // El usuario ya existe: podrá pedir otro enlace iniciando sesión.
+    console.error('No se pudo enviar el correo de verificación:', errorInfo(error).message)
   }
 
-  return {
-    message: 'User registered successfully'
-  }
+  return RESPONSE
 })

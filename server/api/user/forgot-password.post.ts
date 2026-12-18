@@ -1,13 +1,15 @@
 import { forgotPasswordSchema } from '#shared/zod/forgot-password.schema'
-import jwt from 'jsonwebtoken'
 import { users } from '#server/db/schema'
 import { eq } from 'drizzle-orm'
 // import { messages } from '@electric-sql/pglite'
 // import { clearNuxtData } from 'nuxt/app'
 
 export default eventHandler(async (event) => {
+  hitRateLimit(event, `forgot-password:ip:${clientIp(event)}`, 10, HOUR)
+
   const { email } = await readValidatedBody(event, forgotPasswordSchema.parse)
-  const config = useRuntimeConfig()
+  // Límite por correo (exista o no, para no revelar nada): evita llenar el buzón de alguien.
+  hitRateLimit(event, `forgot-password:email:${email.toLowerCase()}`, 3, HOUR)
 
   const user = await db.select().from(users).where(eq(users.email, email)).limit(1)
 
@@ -20,11 +22,8 @@ export default eventHandler(async (event) => {
   }
 
   // Generar un token JWT para restablecer la contraseña
-  const token = jwt.sign(
-    { userId: currentUser.id, purpose: 'password-reset' },
-    config.secretJwtKey,
-    { expiresIn: '15m' }
-  )
+  // Caduca a los 15 minutos y deja de valer en cuanto se cambia la contraseña (un solo uso).
+  const token = signPasswordResetToken(event, currentUser)
 
   try {
     // URL de reset
@@ -73,9 +72,10 @@ export default eventHandler(async (event) => {
         </p>
       </div>`
     })
-
-    return { message: 'If this email exists, you will receive a reset link.' }
   } catch (error) {
-    console.error(error)
+    // Se registra el fallo, pero la respuesta es la misma: no debe delatar que el correo existe.
+    console.error('No se pudo enviar el correo de recuperación:', errorInfo(error).message)
   }
+
+  return { message: 'If this email exists, you will receive a reset link.' }
 })

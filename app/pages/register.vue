@@ -1,8 +1,8 @@
 <script setup lang="ts">
+import { getApiErrorMessage } from '~/utils/api-error-message'
 import type { FormSubmitEvent, AuthFormField } from '@nuxt/ui'
 import { loginSchemaConf } from '#shared/zod/login.schema'
 import type { LoginSchemaConfType } from '#shared/zod/login.schema'
-import type { NuxtError } from '#app'
 
 definePageMeta({
   middleware: ['authenticated'],
@@ -67,8 +67,7 @@ async function onSubmit(payload: FormSubmitEvent<LoginSchemaConfType>) {
     // await refreshSession()
     // await navigateTo('/admin/dashboard')
   } catch (error) {
-    const err = error as NuxtError
-    toast.add({ title: 'Error', description: err.statusText, color: 'error' })
+    toast.add({ title: 'Error', description: getApiErrorMessage(error, 'No se pudo completar el registro.'), color: 'error' })
   } finally {
     loading.value = false
   }

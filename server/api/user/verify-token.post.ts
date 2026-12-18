@@ -7,7 +7,9 @@ const bodySchema = z.object({
 // Comprueba el enlace de recuperación antes de mostrar el formulario.
 // No devuelve el id del usuario: el cambio de contraseña vuelve a validar el token.
 export default eventHandler(async (event) => {
+  hitRateLimit(event, `reset-password:ip:${clientIp(event)}`, 20, 15 * MINUTE)
+
   const { token } = await readValidatedBody(event, bodySchema.parse)
-  verifyPasswordResetToken(event, token)
+  await verifyPasswordResetToken(event, token)
   return { valid: true }
 })
