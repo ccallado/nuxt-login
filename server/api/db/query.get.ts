@@ -1,4 +1,3 @@
-/* eslint-disable @typescript-eslint/no-explicit-any */
 // server/api/db/query.get.ts
 // Devuelve las filas de cualquier tabla física y detecta todas sus Foreign Keys
 // (no solo las que apuntan a `users`), con la columna destino y el displayField.
@@ -38,23 +37,18 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 404, message: `La tabla '${tableName}' no existe.` })
     }
 
-    // 1. Descargar las filas de la tabla física (Límite 100)
-    // Detectamos la clave primaria real de la tabla para el ORDER BY
-    // (algunas tablas, como 'clientes', usan id_cliente en lugar de id)
-    const pkResult = await db.execute(sql`
-      SELECT kcu.column_name
-      FROM information_schema.table_constraints AS tc
-      JOIN information_schema.key_column_usage AS kcu
-        ON tc.constraint_name = kcu.constraint_name
-       AND tc.table_schema = kcu.table_schema
-      WHERE tc.constraint_type = 'PRIMARY KEY'
-        AND tc.table_schema = 'public'
-        AND tc.table_name = ${tableName}
-    `)
-    const rawPk = pkResult.length > 0 && pkResult[0] ? String(pkResult[0].column_name) : 'id'
-    const pkColumn = IDENTIFIER_REGEX.test(rawPk) ? rawPk : 'id'
+    // 1. Clave primaria real de la tabla (algunas, como 'clientes', usan id_cliente en lugar de id).
+    // La página la usa para saber qué registro modifica o borra un formulario.
+    const { primaryKey } = await getTableColumns(tableName)
 
-    const result = await db.execute(sql`SELECT * FROM ${sql.identifier(tableName)} ORDER BY ${sql.identifier(pkColumn)} DESC LIMIT 100`)
+    // Solo la clave primaria (?meta=1): para formularios cuya tabla no se lista en la página.
+    if (query.meta) {
+      return { rows: [], foreignKeys: {}, primaryKey }
+    }
+
+    // 2. Filas de la tabla física (límite 100), ordenadas por la clave primaria si la hay.
+    const orderBy = primaryKey ? sql` ORDER BY ${sql.identifier(primaryKey)} DESC` : sql``
+    const result = await db.execute(sql`SELECT * FROM ${sql.identifier(tableName)}${orderBy} LIMIT 100`)
     const cleanRows = stripSensitiveColumns(tableName, result as Record<string, unknown>[])
 
     // 2. DETECCIÓN AUTOMÁTICA EN POSTGRESQL DE TODAS LAS FOREIGN KEYS
@@ -104,11 +98,13 @@ export default defineEventHandler(async (event) => {
     // 4. Devolvemos el paquete completo
     return {
       rows: cleanRows,
-      foreignKeys
+      foreignKeys,
+      primaryKey
     }
-  } catch (error: any) {
-    if (error?.statusCode) throw error
-    console.error('❌ Error en consulta RAW automatizada:', error.message)
-    return { rows: [], foreignKeys: {} }
+  } catch (error) {
+    const { statusCode, message } = errorInfo(error)
+    if (statusCode) throw error
+    console.error('❌ Error en consulta RAW automatizada:', message)
+    return { rows: [], foreignKeys: {}, primaryKey: null }
   }
 })

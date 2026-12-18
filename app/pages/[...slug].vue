@@ -47,8 +47,13 @@ definePageMeta({
 })
 
 // 3. Estados Reactivos Críticos (¡Declarados una única vez sin duplicados!)
-const profileState = reactive<Record<string, any>>({})
-// const schemaMap: Record<string, any> = { profile: profileSchema }
+// Estado de cada formulario (clave: block.id). Antes había uno compartido y cargar un registro rellenaba todos.
+const formStates = reactive<Record<string, Record<string, any>>>({})
+// Clave primaria del registro cargado en cada formulario. Se guarda el valor original:
+// si se edita ese campo, se sigue modificando o borrando el registro elegido.
+const loadedKeyByBlock = reactive<Record<string, string | number | undefined>>({})
+// Clave primaria de cada tabla (la devuelve /api/db/query): id, id_cliente, id_contrato…
+const tablePks = reactive<Record<string, string | null>>({})
 const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
@@ -77,14 +82,91 @@ function salirDeEdicion(block?: any) {
   })
 }
 
-function limpiarFormulario() {
-  Object.keys(profileState).forEach((key) => {
-    profileState[key] = null
-  })
+// Tabla en la que escribe un formulario: la de su apiPut (?table=) o su tableName.
+function formTable(block: any): string {
+  const fromApi = typeof block.apiPut === 'string'
+    ? new URLSearchParams(block.apiPut.split('?')[1] || '').get('table')
+    : null
+  return fromApi || block.tableName || ''
 }
 
-function hayRegistroSeleccionado() {
-  return profileState.id !== undefined && profileState.id !== null && profileState.id !== ''
+function stateFor(block: any): Record<string, any> {
+  if (!formStates[block.id]) formStates[block.id] = {}
+  return formStates[block.id]!
+}
+
+// Todos los formularios de la página (raíz y dentro de pestañas).
+function formulariosDePagina(): any[] {
+  const forms: any[] = []
+  for (const block of pageData.value?.content?.blocks || []) {
+    if (block.type === 'form-fields') forms.push(block)
+    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+      for (const tab of block.tabs) {
+        for (const nested of Array.isArray(tab.blocks) ? tab.blocks : []) {
+          if (nested.type === 'form-fields') forms.push(nested)
+        }
+      }
+    }
+  }
+  return forms
+}
+
+function limpiarFormulario(block: any) {
+  const state = stateFor(block)
+  Object.keys(state).forEach((key) => {
+    state[key] = null
+  })
+  loadedKeyByBlock[block.id] = undefined
+}
+
+function hayRegistroSeleccionado(block: any) {
+  const key = loadedKeyByBlock[block.id]
+  return key !== undefined && key !== null && key !== ''
+}
+
+// Guarda la clave primaria de una tabla a partir de la respuesta de /api/db/query.
+function registrarPk(table: string, res: { primaryKey?: string | null } | null | undefined) {
+  if (table && res && 'primaryKey' in res) tablePks[table] = res.primaryKey ?? null
+}
+
+// Pide solo la clave primaria (?meta=1) de la tabla de un formulario si aún no se conoce.
+async function asegurarPk(table: string) {
+  if (!table || table in tablePks) return
+  try {
+    const res = await requestFetch<{ primaryKey: string | null }>(`/api/db/query?table=${encodeURIComponent(table)}&meta=1`)
+    registrarPk(table, res)
+  } catch {
+    tablePks[table] = null
+  }
+}
+
+// Vuelca una fila en un formulario y recuerda la clave primaria del registro.
+function cargarFilaEnFormulario(block: any, row: any) {
+  limpiarFormulario(block)
+  const state = stateFor(block)
+
+  // Columnas normales (id, calle, numero…)
+  Object.keys(row).forEach((key) => {
+    if (key !== 'datos_dinamicos' && key !== 'datosDinamicos') state[key] = row[key]
+  })
+
+  // Campos dinámicos guardados en el JSONB
+  const sacoJsonb = row.datos_dinamicos || row.datosDinamicos
+  if (sacoJsonb) {
+    try {
+      const camposExtra = typeof sacoJsonb === 'string' ? JSON.parse(sacoJsonb) : sacoJsonb
+      if (camposExtra && typeof camposExtra === 'object') {
+        Object.keys(camposExtra).forEach((key) => {
+          state[key] = camposExtra[key]
+        })
+      }
+    } catch (err) {
+      console.warn('No se pudo parsear datos_dinamicos de la fila:', err)
+    }
+  }
+
+  const pk = tablePks[formTable(block)]
+  loadedKeyByBlock[block.id] = pk ? row[pk] ?? undefined : undefined
 }
 
 // URL de guardado del formulario: su apiPut (/api/db/save-form?table=...) o la tabla del bloque.
@@ -93,13 +175,13 @@ function urlFormulario(block: any) {
 }
 
 function crearNuevoRegistro(block: any) {
-  limpiarFormulario()
+  limpiarFormulario(block)
   salirDeEdicion()
   editModeByBlock[block.id] = 'create'
 }
 
 function modificarRegistro(block: any) {
-  if (!hayRegistroSeleccionado()) {
+  if (!hayRegistroSeleccionado(block)) {
     toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para modificarla.', color: 'warning' })
     return
   }
@@ -108,7 +190,7 @@ function modificarRegistro(block: any) {
 }
 
 async function borrarRegistro(block: any) {
-  if (!hayRegistroSeleccionado()) {
+  if (!hayRegistroSeleccionado(block)) {
     toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para borrarla.', color: 'warning' })
     return
   }
@@ -117,10 +199,10 @@ async function borrarRegistro(block: any) {
   try {
     await requestFetch(urlFormulario(block), {
       method: 'DELETE',
-      body: { id: profileState.id }
+      body: { id: loadedKeyByBlock[block.id] }
     })
     toast.add({ title: 'Eliminado', description: 'Registro eliminado con éxito.', color: 'success' })
-    limpiarFormulario()
+    limpiarFormulario(block)
     salirDeEdicion()
     await refrescarTablas()
   } catch (err) {
@@ -190,19 +272,23 @@ watch(pageData, async (newPage) => {
   async function procesarBloque(block: any) {
     // A. Inicializar v-models de formularios dinámicos
     if (block.type === 'form-fields' && block.fields) {
+      const state = stateFor(block)
       for (const field of block.fields) {
-        if (profileState[field.id] === undefined) {
-          profileState[field.id] = field.type === 'checkbox' ? false : null
+        if (state[field.id] === undefined) {
+          state[field.id] = field.type === 'checkbox' ? false : null
         }
       }
+      // Clave primaria de su tabla, para saber qué registro modifica o borra
+      await asegurarPk(formTable(block))
     }
 
     // B. Descargar las filas de la tabla física en PostgreSQL
     if (block.type === 'dynamic-table' && block.tableName && !dataRows[block.id]) {
       try {
         dataRows[block.id] = []
-        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
+        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown>, primaryKey?: string | null }>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
         if (res) {
+          registrarPk(block.tableName, res)
           dataRows[block.id] = res.rows
           tableUserFields[block.tableName] = Object.entries(res.foreignKeys || {})
             .filter(([, foreignKey]) => (
@@ -214,10 +300,7 @@ watch(pageData, async (newPage) => {
             .map(([fieldName]) => fieldName)
         }
       } catch {
-        console.warn(`No se pudo leer la tabla física '${block.tableName}', usando datos de respaldo.`)
-        dataRows[block.id] = [
-          { id: '1', calle: 'pepeillo', numero: '1', escalera: 'NULL', planta: '1', letra: 'A', descripcion: 'Es el piso del vecino', propietarioId: 28 }
-        ]
+        console.warn(`No se pudo leer la tabla física '${block.tableName}'.`)
       }
     }
 
@@ -239,14 +322,6 @@ watch(pageData, async (newPage) => {
     // los campos y descargar las tablas físicas de los bloques ANIDADOS dentro de cada pestaña
     if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
       for (const tab of block.tabs) {
-        if (Array.isArray(tab.fields)) {
-          for (const field of tab.fields) {
-            if (profileState[field.id] === undefined) {
-              profileState[field.id] = field.type === 'checkbox' ? false : null
-            }
-          }
-        }
-
         if (Array.isArray(tab.blocks)) {
           for (const nestedBlock of tab.blocks) {
             await procesarBloque(nestedBlock)
@@ -267,49 +342,27 @@ async function aplicarQueryParamsAFormulario() {
   const params = route.query
   if (!params || typeof params !== 'object') return
 
-  // Recolectar bloques de formulario con su tabla asociada (raíz y anidados en pestañas)
-  type FormBlockInfo = { block: any, fields: any[] }
-  const formBlocks: FormBlockInfo[] = []
+  // Filas ya descargadas por las tablas dinámicas de la página, por nombre de tabla
   const dynamicTablesByName = new Map<string, any[]>()
-
-  const bloques = pageData.value?.content?.blocks || []
-  for (const block of bloques) {
-    if (block.type === 'dynamic-table' && block.tableName && Array.isArray(dataRows[block.id])) {
-      dynamicTablesByName.set(block.tableName, dataRows[block.id]!)
-    }
-    if (block.type === 'form-fields' && Array.isArray(block.fields)) {
-      formBlocks.push({ block, fields: block.fields })
-    }
-    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
-      for (const tab of block.tabs) {
-        if (Array.isArray(tab.fields)) {
-          formBlocks.push({ block: tab, fields: tab.fields })
-        }
-        if (Array.isArray(tab.blocks)) {
-          for (const nestedBlock of tab.blocks) {
-            if (nestedBlock.type === 'dynamic-table' && nestedBlock.tableName && Array.isArray(dataRows[nestedBlock.id])) {
-              dynamicTablesByName.set(nestedBlock.tableName, dataRows[nestedBlock.id]!)
-            }
-            if (nestedBlock.type === 'form-fields' && Array.isArray(nestedBlock.fields)) {
-              formBlocks.push({ block: nestedBlock, fields: nestedBlock.fields })
-            }
-          }
-        }
+  for (const block of pageData.value?.content?.blocks || []) {
+    const candidates = block.type === 'form-fields-tabs' && Array.isArray(block.tabs)
+      ? block.tabs.flatMap((tab: any) => Array.isArray(tab.blocks) ? tab.blocks : [])
+      : [block]
+    for (const candidate of candidates) {
+      if (candidate.type === 'dynamic-table' && candidate.tableName && Array.isArray(dataRows[candidate.id])) {
+        dynamicTablesByName.set(candidate.tableName, dataRows[candidate.id]!)
       }
     }
   }
 
-  if (formBlocks.length === 0) return
-
-  // Para cada bloque de formulario, verificar si hay un query param que coincida con un campo
-  for (const { block, fields } of formBlocks) {
-    const tableName = block.tableName
-    if (!tableName) continue
+  // Para cada formulario, si un query param coincide con uno de sus campos, carga ese registro
+  for (const block of formulariosDePagina()) {
+    const tableName = formTable(block)
+    if (!tableName || !Array.isArray(block.fields)) continue
 
     let paramFieldId: string | null = null
     let paramValue: string | null = null
-
-    for (const field of fields) {
+    for (const field of block.fields) {
       const rawValue = params[field.id]
       const v = Array.isArray(rawValue) ? rawValue[0] : rawValue
       if (v !== undefined && v !== null && v !== '') {
@@ -318,13 +371,13 @@ async function aplicarQueryParamsAFormulario() {
         break
       }
     }
-
     if (!paramFieldId || !paramValue) continue
 
     let rows = dynamicTablesByName.get(tableName)
     if (!rows) {
       try {
-        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${encodeURIComponent(tableName)}`)
+        const res = await requestFetch<{ rows: any[], primaryKey?: string | null }>(`/api/db/query?table=${encodeURIComponent(tableName)}`)
+        registrarPk(tableName, res)
         rows = res?.rows || []
         dynamicTablesByName.set(tableName, rows)
       } catch (err) {
@@ -334,15 +387,7 @@ async function aplicarQueryParamsAFormulario() {
     }
 
     const filaEncontrada = rows.find((row: any) => String(row[paramFieldId]) === paramValue)
-
-    if (filaEncontrada) {
-      for (const field of fields) {
-        const valorFila = filaEncontrada[field.id]
-        profileState[field.id] = valorFila !== undefined && valorFila !== null
-          ? valorFila
-          : (field.type === 'checkbox' ? false : null)
-      }
-    }
+    if (filaEncontrada) cargarFilaEnFormulario(block, filaEncontrada)
   }
 }
 
@@ -381,6 +426,7 @@ async function refrescarTablas() {
     if (block.type === 'dynamic-table' && block.tableName) {
       const res = await requestFetch<any>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
       if (res) {
+        registrarPk(block.tableName, res)
         dataRows[block.id] = res.rows || []
 
         // Re-inyectamos el mapa de IDs seleccionados para disparar
@@ -412,7 +458,7 @@ async function onSubmit(_event: FormSubmitEvent<any>, block: any) {
   if (!modo) return
 
   // Clonamos el payload para no romper el diseño visual de la pantalla
-  const payloadParaPostgres = { ...profileState }
+  const payloadParaPostgres = { ...stateFor(block) }
 
   // Recorremos los campos y si encontramos un objeto de usuario, extraemos solo su número ID
   Object.keys(payloadParaPostgres).forEach((key) => {
@@ -423,16 +469,15 @@ async function onSubmit(_event: FormSubmitEvent<any>, block: any) {
   })
 
   const esEdicion = modo === 'update'
-  if (esEdicion && !hayRegistroSeleccionado()) {
+  if (esEdicion && !hayRegistroSeleccionado(block)) {
     toast.add({ title: 'Selecciona un registro', description: 'No hay ningún registro cargado para modificar.', color: 'warning' })
     return
   }
-  if (!esEdicion) delete payloadParaPostgres.id
 
   const baseUrl = urlFormulario(block)
   const separator = baseUrl.includes('?') ? '&' : '?'
   const urlFinal = esEdicion
-    ? `${baseUrl}${separator}id=${encodeURIComponent(String(payloadParaPostgres.id))}`
+    ? `${baseUrl}${separator}id=${encodeURIComponent(String(loadedKeyByBlock[block.id]))}`
     : baseUrl
 
   try {
@@ -447,7 +492,7 @@ async function onSubmit(_event: FormSubmitEvent<any>, block: any) {
       color: 'success'
     })
 
-    limpiarFormulario()
+    limpiarFormulario(block)
     salirDeEdicion()
     await refrescarTablas()
     await refreshSession()
@@ -479,40 +524,24 @@ function handleRowSelect(block: any, row: any) {
     return
   }
 
-  cargarRegistroEnFormulario(row)
+  cargarRegistroEnFormulario(block, row)
 }
 
-function cargarRegistroEnFormulario(row: any) {
+// Al elegir una fila de una tabla dinámica, se carga en los formularios que escriben en esa misma tabla.
+// Si ninguno escribe en ella, se carga en todos (para rellenar formularios relacionados por sus campos).
+function cargarRegistroEnFormulario(tableBlock: any, row: any) {
   if (!row) return
 
-  // 1. Limpiamos el formulario anterior y salimos de edición: el registro elegido se ve en modo consulta
-  limpiarFormulario()
+  const forms = formulariosDePagina()
+  const sameTable = forms.filter(form => formTable(form) === tableBlock?.tableName)
+
+  // El registro elegido se ve en modo consulta
   salirDeEdicion()
-
-  // 2. Volcamos las columnas fijas normales (id, calle, numero, etc.)
-  Object.keys(row).forEach((key) => {
-    if (key !== 'datos_dinamicos' && key !== 'datosDinamicos') {
-      profileState[key] = row[key]
-    }
-  })
-
-  // 3. Si la fila tiene campos dinámicos en el JSONB,
-  // los extraemos y los subimos a los inputs correspondientes de la pantalla
-  const sacoJsonb = row.datos_dinamicos || row.datosDinamicos
-  if (sacoJsonb) {
-    try {
-      const camposExtra = typeof sacoJsonb === 'string' ? JSON.parse(sacoJsonb) : sacoJsonb
-      if (camposExtra && typeof camposExtra === 'object') {
-        Object.keys(camposExtra).forEach((key) => {
-          profileState[key] = camposExtra[key]
-        })
-      }
-    } catch (err) {
-      console.warn('No se pudo parsear datos_dinamicos de la fila:', err)
-    }
+  for (const form of sameTable.length > 0 ? sameTable : forms) {
+    cargarFilaEnFormulario(form, row)
   }
 
-  // 4. Hacemos un scroll suave automático hacia arriba para que el usuario vea el formulario relleno
+  // Scroll suave hacia arriba para que el usuario vea el formulario relleno
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
 </script>
@@ -594,7 +623,7 @@ function cargarRegistroEnFormulario(row: any) {
               v-if="block.type === 'form-fields'"
               :id="block.formId"
               :schema="null"
-              :state="profileState"
+              :state="stateFor(block)"
               @submit="(e) => onSubmit(e, block)"
             >
               <UPageCard
@@ -622,7 +651,7 @@ function cargarRegistroEnFormulario(row: any) {
                     variant="outline"
                     icon="i-lucide-pencil"
                     class="w-fit"
-                    :disabled="!hayRegistroSeleccionado()"
+                    :disabled="!hayRegistroSeleccionado(block)"
                     @click="modificarRegistro(block)"
                   />
                   <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
@@ -633,7 +662,7 @@ function cargarRegistroEnFormulario(row: any) {
                     variant="outline"
                     icon="i-lucide-trash"
                     class="w-fit"
-                    :disabled="!hayRegistroSeleccionado()"
+                    :disabled="!hayRegistroSeleccionado(block)"
                     @click="borrarRegistro(block)"
                   />
                   <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
@@ -681,7 +710,7 @@ function cargarRegistroEnFormulario(row: any) {
                       <!-- CONDICIÓN 1: Textarea común -->
                       <UTextarea
                         v-if="field.type === 'textarea'"
-                        v-model="profileState[field.id]"
+                        v-model="stateFor(block)[field.id]"
                         :rows="3"
                         class="w-full"
                         :disabled="!isEditMode(block)"
@@ -689,14 +718,14 @@ function cargarRegistroEnFormulario(row: any) {
 
                       <UCheckbox
                         v-else-if="field.type === 'checkbox'"
-                        v-model="profileState[field.id]"
+                        v-model="stateFor(block)[field.id]"
                         :disabled="!isEditMode(block)"
                       />
 
                       <!-- CONDICIÓN 2 AUTOMÁTICA: CONTROL POR OBJETOS DE NUXT UI v3 -->
                       <USelectMenu
                         v-else-if="isUserReferenceField(field.id, block.tableName)"
-                        v-model="profileState[field.id]"
+                        v-model="stateFor(block)[field.id]"
                         :items="listaUsuariosDB"
                         label-key="email"
                         value-key="id"
@@ -717,7 +746,7 @@ function cargarRegistroEnFormulario(row: any) {
                       <!-- CONDICIÓN 3: Inputs numéricos y de texto/email -->
                       <UInput
                         v-else-if="field.type === 'number'"
-                        v-model.number="profileState[field.id]"
+                        v-model.number="stateFor(block)[field.id]"
                         type="number"
                         autocomplete="off"
                         class="w-full"
@@ -725,7 +754,7 @@ function cargarRegistroEnFormulario(row: any) {
                       />
                       <UInput
                         v-else
-                        v-model="profileState[field.id]"
+                        v-model="stateFor(block)[field.id]"
                         :type="field.type"
                         autocomplete="off"
                         class="w-full"
@@ -911,7 +940,7 @@ function cargarRegistroEnFormulario(row: any) {
                         v-if="nestedBlock.type === 'form-fields'"
                         :id="nestedBlock.formId"
                         :schema="null"
-                        :state="profileState"
+                        :state="stateFor(nestedBlock)"
                         @submit="(e) => onSubmit(e, nestedBlock)"
                       >
                         <UPageCard
@@ -939,7 +968,7 @@ function cargarRegistroEnFormulario(row: any) {
                               variant="outline"
                               icon="i-lucide-pencil"
                               class="w-fit"
-                              :disabled="!hayRegistroSeleccionado()"
+                              :disabled="!hayRegistroSeleccionado(nestedBlock)"
                               @click="modificarRegistro(nestedBlock)"
                             />
                             <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
@@ -950,7 +979,7 @@ function cargarRegistroEnFormulario(row: any) {
                               variant="outline"
                               icon="i-lucide-trash"
                               class="w-fit"
-                              :disabled="!hayRegistroSeleccionado()"
+                              :disabled="!hayRegistroSeleccionado(nestedBlock)"
                               @click="borrarRegistro(nestedBlock)"
                             />
                             <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
@@ -993,20 +1022,20 @@ function cargarRegistroEnFormulario(row: any) {
                               >
                                 <UTextarea
                                   v-if="field.type === 'textarea'"
-                                  v-model="profileState[field.id]"
+                                  v-model="stateFor(nestedBlock)[field.id]"
                                   :rows="3"
                                   class="w-full"
                                   :disabled="!isEditMode(nestedBlock)"
                                 />
                                 <UCheckbox
                                   v-else-if="field.type === 'checkbox'"
-                                  v-model="profileState[field.id]"
+                                  v-model="stateFor(nestedBlock)[field.id]"
                                   :label="field.label"
                                   :disabled="!isEditMode(nestedBlock)"
                                 />
                                 <USelectMenu
                                   v-else-if="isUserReferenceField(field.id, nestedBlock.tableName)"
-                                  v-model="profileState[field.id]"
+                                  v-model="stateFor(nestedBlock)[field.id]"
                                   :items="listaUsuariosDB"
                                   label-key="email"
                                   value-key="id"
@@ -1023,7 +1052,7 @@ function cargarRegistroEnFormulario(row: any) {
                                 </USelectMenu>
                                 <UInput
                                   v-else-if="field.type === 'number'"
-                                  v-model.number="profileState[field.id]"
+                                  v-model.number="stateFor(nestedBlock)[field.id]"
                                   type="number"
                                   placeholder="Escribe aquí..."
                                   class="w-full"
@@ -1031,7 +1060,7 @@ function cargarRegistroEnFormulario(row: any) {
                                 />
                                 <UInput
                                   v-else
-                                  v-model="profileState[field.id]"
+                                  v-model="stateFor(nestedBlock)[field.id]"
                                   :type="field.type"
                                   placeholder="Escribe aquí..."
                                   class="w-full"

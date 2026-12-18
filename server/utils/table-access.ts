@@ -1,5 +1,6 @@
 import type { H3Event } from 'h3'
 import type { User } from '#auth-utils'
+import { sql } from 'drizzle-orm'
 import { pages } from '#server/db/schema'
 import { hasPageActivity, type FormActivity } from '#shared/utils/form-permissions'
 
@@ -137,4 +138,31 @@ export async function requireTableAccess(
     })
   }
   return user
+}
+
+/**
+ * Columnas de una tabla del esquema public (nombre → tipo de dato) y su clave primaria,
+ * si es de una sola columna (null si no tiene o es compuesta).
+ */
+export async function getTableColumns(tableName: string): Promise<{ columns: Map<string, string>, primaryKey: string | null }> {
+  const columnRows = await db.execute(sql`
+    SELECT column_name, data_type
+    FROM information_schema.columns
+    WHERE table_schema = 'public' AND table_name = ${tableName}
+  `) as unknown as { column_name: string, data_type: string }[]
+
+  const pkRows = await db.execute(sql`
+    SELECT kcu.column_name
+    FROM information_schema.table_constraints AS tc
+    JOIN information_schema.key_column_usage AS kcu
+      ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+    WHERE tc.constraint_type = 'PRIMARY KEY'
+      AND tc.table_schema = 'public'
+      AND tc.table_name = ${tableName}
+  `) as unknown as { column_name: string }[]
+
+  return {
+    columns: new Map(columnRows.map(row => [row.column_name, row.data_type])),
+    primaryKey: pkRows.length === 1 && pkRows[0] ? pkRows[0].column_name : null
+  }
 }
