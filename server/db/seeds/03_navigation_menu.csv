@@ -18,8 +18,6 @@
 "19","Listado","i-lucide-house-plus","/propiedadesCrud","PROPIEDADES","01","","6","false","602"
 "20","Formulario","i-lucide-house-plus","/form_propiedades","PROPIEDADES","01",,"6","false","603"
 "21","Listar Tablas","i-lucide-database-plus","/admin/paginas/db-tables-list","ADMIN","01",,"16","true","571"
-"22","Formulario","i-lucide-hospital","/pacientes/formulario","USUARIO","01",,"24","false","701"
-"24","Pacientes","i-lucide-hospital","/pacientes/formulario","USUARIO","01",,,"false","70"
 "25","Editar menú","i-lucide-pencil","/admin/settings/navigation","ADMIN","01",,"5","true","59"
 "26","Informe de inversiones","i-lucide-chart-no-axes-combined","/informe","CLIENTE","02",,"27","false","820"
 "27","Clientes",,"/clientes","CLIENTE","02",,,"false","80"
