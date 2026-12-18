@@ -15,8 +15,8 @@ export const masterRoleFormSchema = z.object({
 
       // 👑 DINÁMICO: Permite mapear de forma flexible cualquier campo técnico (ACTVT, BUKRS, WERKS, etc.)
       fields: z.record(
-        z.string(),          // Nombre técnico del campo (clave del objeto)
-        z.array(z.string())  // Los tags/valores introducidos por el usuario siempre viajan en arrays
+        z.string(), // Nombre técnico del campo (clave del objeto)
+        z.array(z.string()) // Los tags/valores introducidos por el usuario siempre viajan en arrays
       ).refine((fields) => {
         // Regla de oro SAP: El campo ACTVT siempre debe existir y tener al menos un valor
         return 'ACTVT' in fields && Array.isArray(fields.ACTVT) && fields.ACTVT.length > 0

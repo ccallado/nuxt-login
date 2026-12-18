@@ -38,12 +38,25 @@ interface DatabaseTable {
   columns: DatabaseColumn[]
 }
 
-const { data: databaseTables } = await useFetch<DatabaseTable[]>('/api/db/tables', {
-  default: () => []
-})
+const { data: databaseTables } = useAsyncData<DatabaseTable[]>(
+  'databaseTables',
+  () => $fetch<DatabaseTable[]>('/api/db/tables'),
+  { default: () => [] }
+)
 
 function getTableColumns(tableName?: string) {
-  return databaseTables.value?.find(table => table.tableName === tableName)?.columns || []
+  const tables = Array.isArray(databaseTables.value) ? databaseTables.value : []
+  return tables.find(table => table.tableName === tableName)?.columns || []
+}
+
+function ensureDynamicTableDefaults(block: any) {
+  if (block.type !== 'dynamic-table') return
+  block.onRowClickAction ||= 'fill-form'
+  block.targetPage ||= ''
+  block.targetParam ||= 'id'
+  block.filterByQueryParam = Boolean(block.filterByQueryParam)
+  block.queryParamField ||= ''
+  block.queryParamSource ||= ''
 }
 
 function initializeBlockDataSource(block: any) {
@@ -63,6 +76,7 @@ function initializeBlockDataSource(block: any) {
       visible: true
     }))
   }
+  ensureDynamicTableDefaults(block)
 }
 
 // Estado Único del Formulario con el Array de Bloques
@@ -100,6 +114,12 @@ function createDynamicTableBlock(title: string, description: string, id = `block
     title,
     description,
     tableName: 'propiedades',
+    onRowClickAction: 'fill-form',
+    targetPage: '',
+    targetParam: 'id',
+    filterByQueryParam: false,
+    queryParamField: '',
+    queryParamSource: '',
     availableColumns: getTableColumns('propiedades').map(column => ({
       id: column.name,
       label: column.name,
@@ -187,7 +207,7 @@ onMounted(async () => {
           })
         }
       }
-    } catch (error) {
+    } catch {
       toast.add({ title: 'Error', description: 'No se pudo cargar la interfaz.', color: 'error' })
     }
   }
@@ -220,6 +240,8 @@ async function handlePublishPage() {
   const bloquesSaneados = (formState.content?.blocks || []).map((block: any) => {
     const clonBloque = { ...block }
 
+    ensureDynamicTableDefaults(clonBloque)
+
     if (clonBloque.type === 'form-fields-tabs') {
       clonBloque.title = clonBloque.title || 'Formulario Modular'
       clonBloque.description = clonBloque.description || 'Estructura por pestañas'
@@ -230,6 +252,7 @@ async function handlePublishPage() {
         clonTab.label ||= 'Nueva pestaña'
         clonTab.icon ||= 'i-lucide-folder'
         if (!Array.isArray(clonTab.blocks)) clonTab.blocks = []
+        clonTab.blocks.forEach(ensureDynamicTableDefaults)
         return clonTab
       })
       // Para compatibilidad con APIs que esperan fields en raíz, sincronizamos
@@ -286,23 +309,26 @@ async function handlePublishPage() {
   }
 }
 
-// 1. Consumimos tu endpoint GET existente que devuelve todos los registros
-const { data: todosLosCamposSap } = await useFetch<any[]>('/api/admin/sap-object-fields', {
-  default: () => []
-})
+// 1. Consumimos el endpoint del catálogo maestro de objetos SAP.
+// Devuelve TODOS los objetos registrados en sap_objects_master, no solo los que
+// ya tienen campos definidos en sap_object_fields, de modo que ningún objeto
+// de autorización quede fuera del desplegable.
+const { data: todosLosObjetosSap } = useAsyncData<any[]>(
+  'todosLosObjetosSap',
+  () => $fetch<any[]>('/api/admin/sap-objects-master'),
+  { default: () => [] }
+)
 
-// 👑 2. UNIFICACIÓN MAESTRA EN EL FRONTEND:
-// Usamos un Set para eliminar duplicados de la columna 'objectName' de forma ultra-rápida,
-// y mapeamos el resultado hacia el formato de array de objetos { label, value } que exige Nuxt UI
+// 👑 2. LISTA COMPLETA DE OBJETOS DE AUTORIZACIÓN DEL CATÁLOGO MAESTRO
+// Se deriva de sap_objects_master para que aparezcan todos los objetos registrados,
+// incluso aquellos que todavía no tengan campos asociados.
 const listaObjetosSapDropdown = computed<string[]>(() => {
-  if (!todosLosCamposSap.value) return []
+  if (!todosLosObjetosSap.value) return []
 
-  // Capturamos todos los nombres de objeto tolerando mayúsculas y minúsculas de Postgres
-  const todosLosNombres = todosLosCamposSap.value.map(c => c.objectName || c.object_name)
+  const todosLosNombres = todosLosObjetosSap.value.map((o: any) => o.objectName)
 
-  // El Set elimina los duplicados de golpe de forma ultra-rápida en el cliente
-  // Retornamos un array de strings limpio: ['ADMIN', 'USUARIO', 'PROPIEDADES']
-  return [...new Set(todosLosNombres)]
+  // El Set elimina duplicados y .sort() ordena alfabéticamente para una lista estable
+  return [...new Set(todosLosNombres)].sort()
 })
 // ============================================================
 // BLOQUES ADICIONALES DE LA INTERFAZ
@@ -314,10 +340,11 @@ const addStatBlock = () => {
     type: 'stat-cards',
     title: 'Métricas / KPIs',
     description: 'Indicadores principales.',
-    cards: [
+    stats: [
       {
         label: 'Total',
-        value: 0,
+        value: '0',
+        change: '+0%',
         icon: 'i-lucide-chart-no-axes-column-increasing'
       }
     ]
@@ -496,7 +523,6 @@ function quitarBloqueTabs() {
   if (index !== -1) removeBlock(index)
   mostrarDisenadorTabs.value = false
 }
-
 </script>
 
 <!-- pages/admin/paginas/page-creator.vue - TEMPLATE CORREGIDO -->
@@ -518,15 +544,7 @@ function quitarBloqueTabs() {
               Diseña interfaces de forma visual. El programa generará el JSON estructurado y lo persistirá en Postgres.
             </p>
           </div>
-          <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row">
-            <UButton
-              to="/admin/paginas/pages-list"
-              color="neutral"
-              variant="outline"
-              icon="i-lucide-arrow-left"
-              label="Volver al listado"
-              class="w-full justify-center sm:w-auto"
-            />
+          <div class="flex w-full flex-col gap-2 sm:w-auto sm:flex-row justify-end">
             <UButton
               color="primary"
               icon="i-lucide-cloud-upload"
@@ -593,8 +611,6 @@ function quitarBloqueTabs() {
                   <USelectMenu
                     v-model="formState.meta.obj_req"
                     :items="listaObjetosSapDropdown"
-                    value-attribute="value"
-                    option-attribute="label"
                     placeholder="Selecciona un objeto SAP..."
                     icon="i-lucide-shield-check"
                     searchable
@@ -611,7 +627,7 @@ function quitarBloqueTabs() {
                   <UInput
                     v-model="formState.meta.act_req"
                     placeholder="Ejemplo: 01"
-                    maxLength="2"
+                    maxlength="2"
                     icon="i-lucide-key-round"
                   />
                 </UFormField>
@@ -940,25 +956,32 @@ function quitarBloqueTabs() {
                     <!-- Mapeo dinámico de iconos según el tipo de bloque real -->
                     <UIcon
                       :name="
-                        block.type === 'form-fields' ? 'i-lucide-square-pen' :
-                        block.type === 'form-fields-tabs' ? 'i-lucide-layers' :
-                        block.type === 'sap-tabs' ? 'i-lucide-table-2' :
-                        block.type === 'stat-cards' ? 'i-lucide-chart-no-axes-column-increasing' :
-                        block.type === 'sap-logs' ? 'i-lucide-clock' :
-                        block.type === 'code-viewer' ? 'i-lucide-code' :
-                        'i-lucide-database'
+                        block.type === 'form-fields' ? 'i-lucide-square-pen'
+                        : block.type === 'form-fields-tabs' ? 'i-lucide-layers'
+                          : block.type === 'sap-tabs' ? 'i-lucide-table-2'
+                            : block.type === 'stat-cards' ? 'i-lucide-chart-no-axes-column-increasing'
+                              : block.type === 'sap-logs' ? 'i-lucide-clock'
+                                : block.type === 'code-viewer' ? 'i-lucide-code'
+                                  : 'i-lucide-database'
                       "
                     />
                     Bloque #{{ bIndex + 1 }}: {{
-                      block.type === 'form-fields' ? 'Formulario' :
-                      block.type === 'form-fields-tabs' ? 'Formulario por Pestañas' :
-                      block.type === 'sap-tabs' ? 'Gestión SAP' :
-                      block.type === 'stat-cards' ? 'Métricas / KPIs' :
-                      block.type === 'sap-logs' ? 'Historial de Auditoría' :
-                      block.type === 'code-viewer' ? 'Visor de Código' : 'Tabla Dinámica Universal'
+                      block.type === 'form-fields' ? 'Formulario'
+                      : block.type === 'form-fields-tabs' ? 'Formulario por Pestañas'
+                        : block.type === 'sap-tabs' ? 'Gestión SAP'
+                          : block.type === 'stat-cards' ? 'Métricas / KPIs'
+                            : block.type === 'sap-logs' ? 'Historial de Auditoría'
+                              : block.type === 'code-viewer' ? 'Visor de Código' : 'Tabla Dinámica Universal'
                     }}
                   </span>
-                  <UButton icon="i-lucide-trash" color="error" variant="ghost" size="xs" label="Quitar" @click="removeBlock(formState.content.blocks.indexOf(block))" />
+                  <UButton
+                    icon="i-lucide-trash"
+                    color="error"
+                    variant="ghost"
+                    size="xs"
+                    label="Quitar"
+                    @click="removeBlock(formState.content.blocks.indexOf(block))"
+                  />
                 </div>
 
                 <div class="space-y-3 pt-2">
@@ -1007,31 +1030,86 @@ function quitarBloqueTabs() {
                   </div>
 
                   <!-- [NUEVO] SUBFORMULARIO EDITABLE: PANEL DE INDICADORES (stat-cards) -->
-                  <div v-if="block.type === 'stat-cards'" class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3">
-                    <p class="text-xs text-gray-400 italic">Modifica los valores del panel de indicadores (KPIs):</p>
-                    <div v-for="(stat, sIdx) in block.stats || []" :key="sIdx" class="flex flex-col sm:flex-row gap-2 bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800">
-                      <UInput v-model="stat.label" placeholder="Nombre Métrica" size="sm" class="w-full sm:w-1/3" />
-                      <UInput v-model="stat.value" placeholder="Valor numérico" size="sm" class="w-full sm:w-1/3" />
-                      <UInput v-model="stat.change" placeholder="Tendencia (ej: +4%)" size="sm" class="w-full sm:w-1/3" />
+                  <div
+                    v-if="block.type === 'stat-cards'"
+                    class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3"
+                  >
+                    <p class="text-xs text-gray-400 italic">
+                      Modifica los valores del panel de indicadores (KPIs):
+                    </p>
+                    <div
+                      v-for="(stat, sIdx) in block.stats || []"
+                      :key="sIdx"
+                      class="flex flex-col sm:flex-row gap-2 bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800"
+                    >
+                      <UInput
+                        v-model="stat.label"
+                        placeholder="Nombre Métrica"
+                        size="sm"
+                        class="w-full sm:w-1/3"
+                      />
+                      <UInput
+                        v-model="stat.value"
+                        placeholder="Valor numérico"
+                        size="sm"
+                        class="w-full sm:w-1/3"
+                      />
+                      <UInput
+                        v-model="stat.change"
+                        placeholder="Tendencia (ej: +4%)"
+                        size="sm"
+                        class="w-full sm:w-1/3"
+                      />
                     </div>
                   </div>
 
                   <!-- [NUEVO] SUBFORMULARIO EDITABLE: TIMELINE DE AUDITORÍA (sap-logs) -->
-                  <div v-if="block.type === 'sap-logs'" class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3">
-                    <p class="text-xs text-gray-400 italic">Configura las filas del historial de auditoría técnica:</p>
-                    <div v-for="(log, lIdx) in block.logs || []" :key="lIdx" class="space-y-2 p-3 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800">
+                  <div
+                    v-if="block.type === 'sap-logs'"
+                    class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3"
+                  >
+                    <p class="text-xs text-gray-400 italic">
+                      Configura las filas del historial de auditoría técnica:
+                    </p>
+                    <div
+                      v-for="(log, lIdx) in block.logs || []"
+                      :key="lIdx"
+                      class="space-y-2 p-3 bg-white dark:bg-gray-900 rounded-lg border border-gray-200 dark:border-gray-800"
+                    >
                       <div class="grid grid-cols-2 gap-2">
-                        <UFormField label="Usuario Ejecutor"><UInput v-model="log.admin" size="sm" /></UFormField>
-                        <UFormField label="Marca de Tiempo"><UInput v-model="log.date" size="sm" /></UFormField>
+                        <UFormField label="Usuario Ejecutor">
+                          <UInput
+                            v-model="log.admin"
+                            size="sm"
+                          />
+                        </UFormField>
+                        <UFormField label="Marca de Tiempo">
+                          <UInput
+                            v-model="log.date"
+                            size="sm"
+                          />
+                        </UFormField>
                       </div>
-                      <UFormField label="Acción técnica realizada o incidente"><UInput v-model="log.action" size="sm" /></UFormField>
+                      <UFormField label="Acción técnica realizada o incidente">
+                        <UInput
+                          v-model="log.action"
+                          size="sm"
+                        />
+                      </UFormField>
                     </div>
                   </div>
 
                   <!-- [NUEVO] SUBFORMULARIO EDITABLE: VISOR DE CÓDIGO TÉCNICO (code-viewer) -->
-                  <div v-if="block.type === 'code-viewer'" class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3">
+                  <div
+                    v-if="block.type === 'code-viewer'"
+                    class="space-y-3 border-t border-gray-100 dark:border-gray-800 pt-3"
+                  >
                     <UFormField label="Escribe tu código técnico o texto plano (ABAP / Parámetros):">
-                      <UTextarea v-model="block.code" :rows="5" class="font-mono text-xs w-full bg-gray-950 text-amber-400" />
+                      <UTextarea
+                        v-model="block.code"
+                        :rows="5"
+                        class="font-mono text-xs w-full bg-gray-950 text-amber-400"
+                      />
                     </UFormField>
                   </div>
                 </div>
@@ -1058,8 +1136,8 @@ function quitarBloqueTabs() {
               Este JSON se guardará íntegro en la columna <code class="text-primary-500 font-mono">content</code> de PostgreSQL.
             </p>
           </div>
+        </div>
       </div>
     </div>
-  </div>
   </ClientOnly>
 </template>

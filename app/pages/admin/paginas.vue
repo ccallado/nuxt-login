@@ -1,4 +1,6 @@
 <script lang="ts" setup>
+import { useRoute } from 'vue-router'
+
 definePageMeta({
   middleware: ['authenticated'],
   layout: 'dashboard-layout'
@@ -30,12 +32,15 @@ const breadcrumbLabel = computed(() => pageLabels[route.path])
           <UDashboardSidebarCollapse />
           <AppBreadcrumb :current-label="breadcrumbLabel" />
         </template>
+        <template #right>
+          <BackButton :current-path="route.path" />
+        </template>
       </UDashboardNavbar>
 
-      <UDashboardToolbar
-        class="overflow-visible"
-      >
-        <SubMenuDinamico />
+      <UDashboardToolbar class="overflow-visible">
+        <template #left>
+          <SubMenuDinamico />
+        </template>
       </UDashboardToolbar>
     </template>
 

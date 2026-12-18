@@ -8,18 +8,8 @@ import { reactive, computed, watch, ref } from 'vue'
 // import UserSelect from '~/components/UserSelect.vue'
 
 const route = useRoute()
-const router = useRouter()
 const toast = useToast()
-const { fetch: refreshSession } = useUserSession()
-
-async function volverAtras() {
-  if (router.options.history.state.back) {
-    router.back()
-    return
-  }
-
-  await navigateTo('/admin/paginas/pages-list')
-}
+const { fetch: refreshSession, user } = useUserSession()
 
 // 1. Capturar el slug de la URL limpiando barras diagonales al inicio o al final
 const slugString = computed(() => {
@@ -31,10 +21,24 @@ const slugString = computed(() => {
 // console.log('🔍 Motor Dinámico - Buscando en Postgres el slug:', slugString.value)
 
 // 2. Traer el JSON estructurado desde tu API conectada a Drizzle y PostgreSQL
-const { data: pageData, error } = await useAsyncData(`page-${slugString.value}`, () =>
-  $fetch<any>(`/api/pages/${slugString.value}`, {
-    headers: { Accept: 'application/json' }
-  })
+// useRequestFetch reenvía las cookies de sesión cuando la página se renderiza en el servidor.
+const requestFetch = useRequestFetch()
+const { data: pageData, error } = await useAsyncData(
+  `page-${slugString.value}`,
+  () =>
+    requestFetch<any>(`/api/pages/${slugString.value}`, {
+      headers: { Accept: 'application/json' }
+    })
+)
+
+// Cuando cambian solo los query params (mismo slug), Nuxt no reinicia el componente.
+// Re-aplicamos los parámetros de la URL al formulario sin volver a descargar la definición de página.
+watch(
+  () => route.query,
+  async () => {
+    await aplicarQueryParamsAFormulario()
+  },
+  { deep: true }
 )
 
 // 4. REGISTRO DEL MIDDLEWARE Y CONFIGURACIÓN BASE
@@ -44,14 +48,90 @@ definePageMeta({
 
 // 3. Estados Reactivos Críticos (¡Declarados una única vez sin duplicados!)
 const profileState = reactive<Record<string, any>>({})
-const nuevoCampo = reactive({ id: '', label: '', type: 'text' })
-const tabSeleccionadaIdx = ref(0)
-const formTabsBlock = computed(() => pageData.value?.content?.blocks?.find((block: any) => block.type === 'form-fields-tabs'))
 // const schemaMap: Record<string, any> = { profile: profileSchema }
 const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
 const listaUsuariosDB = ref<{ id: number, email: string }[]>([])
+
+// Modo de cada formulario (clave: block.id): 'create' al pulsar Crear, 'update' al pulsar Modificar.
+type FormMode = 'create' | 'update'
+const editModeByBlock = reactive<Record<string, FormMode | undefined>>({})
+
+// Botones según las actividades (ACTVT) del usuario en el objeto de la página (obj_req):
+// 01 crear, 02 modificar, 04 borrar, '*' todos. Con solo 03 el formulario es de consulta.
+// El servidor aplica la misma regla al guardar o borrar.
+const formPerms = computed(() => getFormPermissions(user.value?.authorizations, pageData.value?.meta))
+
+function isEditMode(block: any) {
+  return Boolean(editModeByBlock[block.id])
+}
+
+function salirDeEdicion(block?: any) {
+  if (block) {
+    editModeByBlock[block.id] = undefined
+    return
+  }
+  Object.keys(editModeByBlock).forEach((key) => {
+    editModeByBlock[key] = undefined
+  })
+}
+
+function limpiarFormulario() {
+  Object.keys(profileState).forEach((key) => {
+    profileState[key] = null
+  })
+}
+
+function hayRegistroSeleccionado() {
+  return profileState.id !== undefined && profileState.id !== null && profileState.id !== ''
+}
+
+// URL de guardado del formulario: su apiPut (/api/db/save-form?table=...) o la tabla del bloque.
+function urlFormulario(block: any) {
+  return block.apiPut || `/api/db/save-form?table=${encodeURIComponent(block.tableName || 'propiedades')}`
+}
+
+function crearNuevoRegistro(block: any) {
+  limpiarFormulario()
+  salirDeEdicion()
+  editModeByBlock[block.id] = 'create'
+}
+
+function modificarRegistro(block: any) {
+  if (!hayRegistroSeleccionado()) {
+    toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para modificarla.', color: 'warning' })
+    return
+  }
+  salirDeEdicion()
+  editModeByBlock[block.id] = 'update'
+}
+
+async function borrarRegistro(block: any) {
+  if (!hayRegistroSeleccionado()) {
+    toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para borrarla.', color: 'warning' })
+    return
+  }
+  if (!window.confirm('¿Seguro que quieres borrar este registro?')) return
+
+  try {
+    await requestFetch(urlFormulario(block), {
+      method: 'DELETE',
+      body: { id: profileState.id }
+    })
+    toast.add({ title: 'Eliminado', description: 'Registro eliminado con éxito.', color: 'success' })
+    limpiarFormulario()
+    salirDeEdicion()
+    await refrescarTablas()
+  } catch (err) {
+    const status = (err as { statusCode?: number })?.statusCode
+    toast.add({
+      title: 'Error',
+      description: status === 403 ? 'No tienes permiso para borrar registros.' : 'No se pudo eliminar el registro.',
+      color: 'error'
+    })
+  }
+}
 
 function isUserReferenceField(fieldId: string, tableName?: string) {
   const fieldName = fieldId.toLowerCase()
@@ -61,6 +141,32 @@ function isUserReferenceField(fieldId: string, tableName?: string) {
     || Boolean(tableName && tableUserFields[tableName]?.includes(fieldId))
 }
 
+function getFilteredRows(block: any) {
+  const rows = dataRows[block.id] || []
+  if (!block?.filterByQueryParam) return rows
+
+  const paramName = String(block.queryParamSource || block.queryParamField || '').trim()
+  const fieldName = String(block.queryParamField || paramName).trim()
+  if (!paramName || !fieldName) return rows
+
+  const rawParam = route.query[paramName]
+  const paramValue = Array.isArray(rawParam) ? rawParam[0] : rawParam
+  if (paramValue === undefined || paramValue === null || paramValue === '') return rows
+
+  const expected = String(paramValue)
+  return rows.filter((row: any) => {
+    const directVal = row?.[fieldName]
+    const camelVal = row?.datosDinamicos && typeof row.datosDinamicos === 'object'
+      ? row.datosDinamicos[fieldName]
+      : undefined
+    const snakeVal = row?.datos_dinamicos && typeof row.datos_dinamicos === 'object'
+      ? row.datos_dinamicos[fieldName]
+      : undefined
+    const actual = directVal ?? camelVal ?? snakeVal
+    return actual !== undefined && actual !== null && String(actual) === expected
+  })
+}
+
 // 4. Ciclo de vida Watch: Inicializa y descarga los datos de base de datos
 watch(pageData, async (newPage) => {
   if (!newPage?.content?.blocks) return
@@ -68,14 +174,11 @@ watch(pageData, async (newPage) => {
   // 1. DESCARGA INICIAL DE USUARIOS: Si la lista global está vacía, traemos los correos de Postgres
   if (listaUsuariosDB.value.length === 0) {
     try {
-      const usersRes = await $fetch<any[]>('/api/db/users-list')
-      // ◄— CHIVATO DE CONTROL: Abre la consola del navegador (F12) para ver qué llega
-      // console.log('📡 [FRONTEND USERS] Datos recibidos de /api/users/list:', usersRes)
-
+      const usersRes = await requestFetch<any[]>('/api/db/users-list')
       if (usersRes && Array.isArray(usersRes)) {
         listaUsuariosDB.value = usersRes
       }
-    } catch (err) {
+    } catch {
       console.warn('No se pudo descargar la lista de usuarios reales, aplicando usuarios mock.')
       // Fallback base preventivo por si estás depurando sin registros en la tabla users
       listaUsuariosDB.value = [
@@ -92,8 +195,7 @@ watch(pageData, async (newPage) => {
     if (block.type === 'form-fields' && block.fields) {
       for (const field of block.fields) {
         if (profileState[field.id] === undefined) {
-          // Si el campo es numérico (como propietarioId), lo inicializamos como null o vacío
-          profileState[field.id] = null
+          profileState[field.id] = field.type === 'checkbox' ? false : null
         }
       }
     }
@@ -102,7 +204,7 @@ watch(pageData, async (newPage) => {
     if (block.type === 'dynamic-table' && block.tableName && !dataRows[block.id]) {
       try {
         dataRows[block.id] = []
-        const res = await $fetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${block.tableName}`)
+        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
         if (res) {
           dataRows[block.id] = res.rows
           tableUserFields[block.tableName] = Object.entries(res.foreignKeys || {})
@@ -114,7 +216,7 @@ watch(pageData, async (newPage) => {
             ))
             .map(([fieldName]) => fieldName)
         }
-      } catch (err) {
+      } catch {
         console.warn(`No se pudo leer la tabla física '${block.tableName}', usando datos de respaldo.`)
         dataRows[block.id] = [
           { id: '1', calle: 'pepeillo', numero: '1', escalera: 'NULL', planta: '1', letra: 'A', descripcion: 'Es el piso del vecino', propietarioId: 28 }
@@ -143,13 +245,11 @@ watch(pageData, async (newPage) => {
         if (Array.isArray(tab.fields)) {
           for (const field of tab.fields) {
             if (profileState[field.id] === undefined) {
-              profileState[field.id] = null
+              profileState[field.id] = field.type === 'checkbox' ? false : null
             }
           }
         }
 
-        // ◄— CORRECCIÓN: recorremos también los bloques anidados de la pestaña
-        // (ej: dynamic-table insertado en una segunda pestaña) para que descarguen sus datos
         if (Array.isArray(tab.blocks)) {
           for (const nestedBlock of tab.blocks) {
             await procesarBloque(nestedBlock)
@@ -158,7 +258,96 @@ watch(pageData, async (newPage) => {
       }
     }
   }
+
+  // 3. APLICAR PARÁMETROS DE URL A LOS CAMPOS DEL FORMULARIO
+  // Si la página llega con ?id_cliente=CLI-002, rellenamos automáticamente el campo id_cliente
+  await aplicarQueryParamsAFormulario()
 }, { immediate: true })
+
+// Función para rellenar campos del formulario con valores de los query params de la URL
+// Si llega ?id_cliente=CLI-002, busca el registro en la tabla configurada y rellena todos los campos
+async function aplicarQueryParamsAFormulario() {
+  const params = route.query
+  if (!params || typeof params !== 'object') return
+
+  // Recolectar bloques de formulario con su tabla asociada (raíz y anidados en pestañas)
+  type FormBlockInfo = { block: any, fields: any[] }
+  const formBlocks: FormBlockInfo[] = []
+  const dynamicTablesByName = new Map<string, any[]>()
+
+  const bloques = pageData.value?.content?.blocks || []
+  for (const block of bloques) {
+    if (block.type === 'dynamic-table' && block.tableName && Array.isArray(dataRows[block.id])) {
+      dynamicTablesByName.set(block.tableName, dataRows[block.id]!)
+    }
+    if (block.type === 'form-fields' && Array.isArray(block.fields)) {
+      formBlocks.push({ block, fields: block.fields })
+    }
+    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+      for (const tab of block.tabs) {
+        if (Array.isArray(tab.fields)) {
+          formBlocks.push({ block: tab, fields: tab.fields })
+        }
+        if (Array.isArray(tab.blocks)) {
+          for (const nestedBlock of tab.blocks) {
+            if (nestedBlock.type === 'dynamic-table' && nestedBlock.tableName && Array.isArray(dataRows[nestedBlock.id])) {
+              dynamicTablesByName.set(nestedBlock.tableName, dataRows[nestedBlock.id]!)
+            }
+            if (nestedBlock.type === 'form-fields' && Array.isArray(nestedBlock.fields)) {
+              formBlocks.push({ block: nestedBlock, fields: nestedBlock.fields })
+            }
+          }
+        }
+      }
+    }
+  }
+
+  if (formBlocks.length === 0) return
+
+  // Para cada bloque de formulario, verificar si hay un query param que coincida con un campo
+  for (const { block, fields } of formBlocks) {
+    const tableName = block.tableName
+    if (!tableName) continue
+
+    let paramFieldId: string | null = null
+    let paramValue: string | null = null
+
+    for (const field of fields) {
+      const rawValue = params[field.id]
+      const v = Array.isArray(rawValue) ? rawValue[0] : rawValue
+      if (v !== undefined && v !== null && v !== '') {
+        paramFieldId = field.id
+        paramValue = String(v)
+        break
+      }
+    }
+
+    if (!paramFieldId || !paramValue) continue
+
+    let rows = dynamicTablesByName.get(tableName)
+    if (!rows) {
+      try {
+        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${encodeURIComponent(tableName)}`)
+        rows = res?.rows || []
+        dynamicTablesByName.set(tableName, rows)
+      } catch (err) {
+        console.warn(`No se pudo leer la tabla '${tableName}' para aplicar query params:`, err)
+        continue
+      }
+    }
+
+    const filaEncontrada = rows.find((row: any) => String(row[paramFieldId]) === paramValue)
+
+    if (filaEncontrada) {
+      for (const field of fields) {
+        const valorFila = filaEncontrada[field.id]
+        profileState[field.id] = valorFila !== undefined && valorFila !== null
+          ? valorFila
+          : (field.type === 'checkbox' ? false : null)
+      }
+    }
+  }
+}
 
 // 5. Lógica fija complementaria para las pestañas SAP
 const rolesConConteo = ref([{ name: 'SAP_ALL', objects_count: 142 }, { name: 'SAP_NEW', objects_count: 12 }])
@@ -189,157 +378,150 @@ const updateColumnVisibility = (blockId: string, selectedIds: string[]) => {
 // 8. Envío de formularios dinámicos
 // En el <script setup> de app/pages/[...slug].vue - ACTUALIZAR EL ONSUBMIT
 
-async function onSubmit(event: FormSubmitEvent<any>, apiPutUrl: string) {
-  try {
-    // ◄— NUEVO: Clonamos el payload para no romper el diseño visual de la pantalla
-    const payloadParaPostgres = { ...profileState }
+// Vuelve a leer las tablas dinámicas de la página (raíz y pestañas) tras guardar o borrar.
+async function refrescarTablas() {
+  async function refrescarTablaDinamica(block: any) {
+    if (block.type === 'dynamic-table' && block.tableName) {
+      const res = await requestFetch<any>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
+      if (res) {
+        dataRows[block.id] = res.rows || []
 
-    // Recorremos los campos y si encontramos un objeto de usuario, extraemos solo su número ID
-    Object.keys(payloadParaPostgres).forEach((key) => {
-      const value = payloadParaPostgres[key]
-      if (value && typeof value === 'object' && 'id' in value) {
-        payloadParaPostgres[key] = Number(value.id) // Convertimos el objeto en el ID entero (ej: 29)
+        // Re-inyectamos el mapa de IDs seleccionados para disparar
+        // el repintado inmediato de las celdas en el motor de Vue 3
+        const currentSelected = selectedColumnsMap[block.id] || []
+        selectedColumnsMap[block.id] = []
+        nextTick(() => {
+          selectedColumnsMap[block.id] = currentSelected
+        })
       }
-    })
+    }
+  }
 
-    const esEdicion = payloadParaPostgres.id !== undefined && payloadParaPostgres.id !== null
-    const metodoHttp = esEdicion ? 'PUT' : 'POST'
+  for (const block of pageData.value?.content?.blocks || []) {
+    await refrescarTablaDinamica(block)
 
-    const urlFinal = esEdicion
-      ? `${apiPutUrl || '/api/db/save-form?table=propiedades'}&id=${payloadParaPostgres.id}`
-      : (apiPutUrl || '/api/db/save-form?table=propiedades')
+    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+      for (const tab of block.tabs) {
+        for (const nestedBlock of Array.isArray(tab.blocks) ? tab.blocks : []) {
+          await refrescarTablaDinamica(nestedBlock)
+        }
+      }
+    }
+  }
+}
 
-    await $fetch(urlFinal, {
-      method: metodoHttp,
+async function onSubmit(_event: FormSubmitEvent<any>, block: any) {
+  const modo = editModeByBlock[block.id]
+  if (!modo) return
+
+  // Clonamos el payload para no romper el diseño visual de la pantalla
+  const payloadParaPostgres = { ...profileState }
+
+  // Recorremos los campos y si encontramos un objeto de usuario, extraemos solo su número ID
+  Object.keys(payloadParaPostgres).forEach((key) => {
+    const value = payloadParaPostgres[key]
+    if (value && typeof value === 'object' && 'id' in value) {
+      payloadParaPostgres[key] = Number(value.id)
+    }
+  })
+
+  const esEdicion = modo === 'update'
+  if (esEdicion && !hayRegistroSeleccionado()) {
+    toast.add({ title: 'Selecciona un registro', description: 'No hay ningún registro cargado para modificar.', color: 'warning' })
+    return
+  }
+  if (!esEdicion) delete payloadParaPostgres.id
+
+  const baseUrl = urlFormulario(block)
+  const separator = baseUrl.includes('?') ? '&' : '?'
+  const urlFinal = esEdicion
+    ? `${baseUrl}${separator}id=${encodeURIComponent(String(payloadParaPostgres.id))}`
+    : baseUrl
+
+  try {
+    await requestFetch(urlFinal, {
+      method: esEdicion ? 'PUT' : 'POST',
       body: payloadParaPostgres
     })
 
     toast.add({
       title: 'Éxito',
-      description: esEdicion ? 'Registro modificado con éxito.' : 'Cambios grabados con éxito.',
+      description: esEdicion ? 'Registro modificado con éxito.' : 'Registro creado con éxito.',
       color: 'success'
     })
 
-    // Limpiamos los inputs del formulario de forma reactiva (Se queda igual...)
-    Object.keys(profileState).forEach((key) => {
-      profileState[key] = null
-    })
-
-    // Refrescamos la tabla dinámica automáticamente (Se queda igual...)
-    async function refrescarTablaDinamica(block: any) {
-      if (block.type === 'dynamic-table' && block.tableName) {
-        const res = await $fetch<any>(`/api/db/query?table=${block.tableName}`)
-        console.log('FILAS:', res.rows)
-        if (res) {
-          dataRows[block.id] = res.rows || []
-
-          // ◄— SOLUCIÓN: Re-inyectamos el mapa de IDs seleccionados para disparar
-          // el repintado inmediato de las celdas en el motor de Vue 3
-          const currentSelected = selectedColumnsMap[block.id] || []
-          selectedColumnsMap[block.id] = []
-          nextTick(() => {
-            selectedColumnsMap[block.id] = currentSelected
-          })
-        }
-      }
-    }
-
-    if (pageData.value?.content?.blocks) {
-      for (const block of pageData.value.content.blocks) {
-        await refrescarTablaDinamica(block)
-
-        // ◄— CORRECCIÓN: también refrescamos las tablas dinámicas anidadas dentro de las pestañas
-        if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
-          for (const tab of block.tabs) {
-            if (Array.isArray(tab.blocks)) {
-              for (const nestedBlock of tab.blocks) {
-                await refrescarTablaDinamica(nestedBlock)
-              }
-            }
-          }
-        }
-      }
-    }
-
+    limpiarFormulario()
+    salirDeEdicion()
+    await refrescarTablas()
     await refreshSession()
   } catch (err) {
-    toast.add({ title: 'Error', description: 'No se pudieron guardar los cambios.', color: 'error' })
+    const status = (err as { statusCode?: number })?.statusCode
+    toast.add({
+      title: 'Error',
+      description: status === 403 ? 'No tienes permiso para esta acción.' : 'No se pudieron guardar los cambios.',
+      color: 'error'
+    })
   }
 }
-// En tu <script setup> de app/pages/[...slug].vue
+
+function handleRowSelect(block: any, row: any) {
+  if (!row) return
+
+  const action = block?.onRowClickAction || 'fill-form'
+  const targetPage = String(block?.targetPage || '').replace(/^\/+/, '')
+  const targetParam = String(block?.targetParam || 'id').trim() || 'id'
+
+  if (action === 'open-page' && targetPage) {
+    const idValue = row[targetParam]
+      ?? row.id_cliente
+      ?? row.id_contrato
+      ?? row.id_mov
+      ?? row.id
+      ?? ''
+    navigateTo(`/${targetPage}?${encodeURIComponent(targetParam)}=${encodeURIComponent(String(idValue))}`)
+    return
+  }
+
+  cargarRegistroEnFormulario(row)
+}
 
 function cargarRegistroEnFormulario(row: any) {
   if (!row) return
 
-  // 1. Limpiamos el formulario anterior por seguridad
-  Object.keys(profileState).forEach((key) => { profileState[key] = null })
+  // 1. Limpiamos el formulario anterior y salimos de edición: el registro elegido se ve en modo consulta
+  limpiarFormulario()
+  salirDeEdicion()
 
   // 2. Volcamos las columnas fijas normales (id, calle, numero, etc.)
-  Object.keys(row).forEach(key => {
+  Object.keys(row).forEach((key) => {
     if (key !== 'datos_dinamicos' && key !== 'datosDinamicos') {
       profileState[key] = row[key]
     }
   })
 
-  // 3. 👑 DESEMPAQUETADO EN CALIENTE: Si la fila tiene campos dinámicos en el JSONB,
+  // 3. Si la fila tiene campos dinámicos en el JSONB,
   // los extraemos y los subimos a los inputs correspondientes de la pantalla
   const sacoJsonb = row.datos_dinamicos || row.datosDinamicos
   if (sacoJsonb) {
-    const camposExtra = typeof sacoJsonb === 'string' ? JSON.parse(sacoJsonb) : sacoJsonb
-    Object.keys(camposExtra).forEach(key => {
-      profileState[key] = camposExtra[key]
-    })
+    try {
+      const camposExtra = typeof sacoJsonb === 'string' ? JSON.parse(sacoJsonb) : sacoJsonb
+      if (camposExtra && typeof camposExtra === 'object') {
+        Object.keys(camposExtra).forEach((key) => {
+          profileState[key] = camposExtra[key]
+        })
+      }
+    } catch (err) {
+      console.warn('No se pudo parsear datos_dinamicos de la fila:', err)
+    }
   }
 
   // 4. Hacemos un scroll suave automático hacia arriba para que el usuario vea el formulario relleno
   window.scrollTo({ top: 0, behavior: 'smooth' })
 }
-
-// Añadir un campo a la pestaña seleccionada
-function agregarCampoAPestaña() {
-  const id = nuevoCampo.id.trim()
-  const label = nuevoCampo.label.trim()
-  const formBlock = formTabsBlock.value
-
-  if (!id || !label || !formBlock?.tabs?.[tabSeleccionadaIdx.value]) {
-    toast.add({
-      title: 'Falta información',
-      description: 'Crea una pestaña y completa el ID y la etiqueta del campo.',
-      color: 'warning'
-    })
-    return
-  }
-
-  const tab = formBlock.tabs[tabSeleccionadaIdx.value]
-
-  if (!Array.isArray(tab.fields)) {
-    tab.fields = []
-  }
-
-  const fieldId = id.toLowerCase().replace(/\s+/g, '_')
-
-  tab.fields.push({
-    id: fieldId,
-    label,
-    type: nuevoCampo.type
-  })
-
-  // Inicializar el valor del campo en el estado del formulario
-  if (profileState[fieldId] === undefined) {
-    profileState[fieldId] =
-      nuevoCampo.type === 'checkbox' ? false : null
-  }
-
-  // Limpiar formulario
-  nuevoCampo.id = ''
-  nuevoCampo.label = ''
-}
 </script>
 
-<!-- app/pages/[...slug].vue - PARTE 2 TOTALMENTE REPARADA -->
 <template>
-  <!-- ◄— SOLUCIÓN: Forzamos a Nuxt a leer reactivamente el layout de la BD (por defecto 'dashboard-layout') -->
-  <NuxtLayout :name="pageData?.meta?.layout || 'dashboard-layout'">
+  <NuxtLayout name="dashboard-layout">
     <UDashboardPanel
       grow
       class="flex flex-col min-w-0 w-full bg-transparent h-full overflow-y-auto"
@@ -350,17 +532,14 @@ function agregarCampoAPestaña() {
           <AppBreadcrumb :current-label="pageData?.title || 'Panel Dinámico'" />
         </template>
         <template #right>
-          <UButton
-            color="neutral"
-            variant="ghost"
-            icon="i-lucide-arrow-left"
-            label="Volver atrás"
-            @click="volverAtras"
-          />
+          <!-- Destino calculado a partir del menú lateral (ver server/api/admin/menu-back.get.ts) -->
+          <BackButton :current-path="route.path" />
         </template>
       </UDashboardNavbar>
       <UDashboardToolbar class="overflow-visible">
-        <SubMenuDinamico />
+        <template #left>
+          <SubMenuDinamico />
+        </template>
       </UDashboardToolbar>
       <!-- 1. Estado de Error si Drizzle o Nitro fallan -->
       <div
@@ -419,7 +598,7 @@ function agregarCampoAPestaña() {
               :id="block.formId"
               :schema="null"
               :state="profileState"
-              @submit="(e) => onSubmit(e, block.apiPut || '/api/user/profile')"
+              @submit="(e) => onSubmit(e, block)"
             >
               <UPageCard
                 :title="block.title"
@@ -428,12 +607,58 @@ function agregarCampoAPestaña() {
                 orientation="horizontal"
                 class="mb-4"
               >
-                <UButton
-                  label="Grabar cambios"
-                  color="primary"
-                  type="submit"
-                  class="w-fit lg:ms-auto"
-                />
+                <div class="flex items-center gap-2 w-full lg:ms-auto justify-end">
+                  <!-- ACTVT 01 (o '*'): Crear -->
+                  <UButton
+                    v-if="formPerms.create && !isEditMode(block)"
+                    label="Crear"
+                    color="primary"
+                    icon="i-lucide-plus"
+                    class="w-fit"
+                    @click="crearNuevoRegistro(block)"
+                  />
+                  <!-- ACTVT 02 (o '*'): Modificar el registro seleccionado -->
+                  <UButton
+                    v-if="formPerms.update && !isEditMode(block)"
+                    label="Modificar"
+                    color="primary"
+                    variant="outline"
+                    icon="i-lucide-pencil"
+                    class="w-fit"
+                    :disabled="!hayRegistroSeleccionado()"
+                    @click="modificarRegistro(block)"
+                  />
+                  <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
+                  <UButton
+                    v-if="formPerms.delete && !isEditMode(block)"
+                    label="Borrar"
+                    color="error"
+                    variant="outline"
+                    icon="i-lucide-trash"
+                    class="w-fit"
+                    :disabled="!hayRegistroSeleccionado()"
+                    @click="borrarRegistro(block)"
+                  />
+                  <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
+                  <UButton
+                    v-if="isEditMode(block)"
+                    label="Grabar cambios"
+                    color="primary"
+                    type="submit"
+                    icon="i-lucide-save"
+                    class="w-fit"
+                  />
+                  <!-- 👑 Botón Cancelar (solo en modo edición) -->
+                  <UButton
+                    v-if="isEditMode(block)"
+                    label="Cancelar"
+                    color="neutral"
+                    variant="outline"
+                    icon="i-lucide-x"
+                    class="w-fit"
+                    @click="salirDeEdicion(block)"
+                  />
+                </div>
               </UPageCard>
 
               <!-- SECCIÓN DE CAMPOS DEL FORMULARIO CON DISEÑO EN CUADRÍCULA COMPACTA -->
@@ -462,11 +687,13 @@ function agregarCampoAPestaña() {
                         v-model="profileState[field.id]"
                         :rows="3"
                         class="w-full"
+                        :disabled="!isEditMode(block)"
                       />
 
                       <UCheckbox
                         v-else-if="field.type === 'checkbox'"
                         v-model="profileState[field.id]"
+                        :disabled="!isEditMode(block)"
                       />
 
                       <!-- CONDICIÓN 2 AUTOMÁTICA: CONTROL POR OBJETOS DE NUXT UI v3 -->
@@ -479,6 +706,7 @@ function agregarCampoAPestaña() {
                         searchable
                         placeholder="Buscar usuario en la tabla users..."
                         class="w-full"
+                        :disabled="!isEditMode(block)"
                       >
                         <!-- 1. SLOT DE CABECERA DIRECTO Y SEGURO: Lee el email directo del objeto seleccionado -->
                         <!-- 2. SLOT DE FILAS -->
@@ -489,13 +717,22 @@ function agregarCampoAPestaña() {
                         </template>
                       </USelectMenu>
 
-                      <!-- CONDICIÓN 3: Inputs comunes de texto/número restantes -->
+                      <!-- CONDICIÓN 3: Inputs numéricos y de texto/email -->
+                      <UInput
+                        v-else-if="field.type === 'number'"
+                        v-model.number="profileState[field.id]"
+                        type="number"
+                        autocomplete="off"
+                        class="w-full"
+                        :disabled="!isEditMode(block)"
+                      />
                       <UInput
                         v-else
-                        v-model.number="profileState[field.id]"
+                        v-model="profileState[field.id]"
                         :type="field.type"
                         autocomplete="off"
                         class="w-full"
+                        :disabled="!isEditMode(block)"
                       />
                     </UFormField>
                   </div>
@@ -643,16 +880,19 @@ function agregarCampoAPestaña() {
             <DynamicTableBlock
               v-else-if="block.type === 'dynamic-table'"
               :block="block"
-              :rows="dataRows[block.id] || []"
+              :rows="getFilteredRows(block)"
               :selected-column-ids="selectedColumnsMap[block.id] || []"
               :user-fields="tableUserFields[block.tableName] || []"
               :users="listaUsuariosDB"
               @update:selected-column-ids="updateColumnVisibility(block.id, $event)"
-              @select-row="cargarRegistroEnFormulario"
+              @select-row="(row) => handleRowSelect(block, row)"
             />
 
             <!-- NUEVO COMPONENTE: FORMULARIO DINÁMICO POR PESTAÑAS -->
-            <div v-else-if="block.type === 'form-fields-tabs'" class="space-y-4 w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm">
+            <div
+              v-else-if="block.type === 'form-fields-tabs'"
+              class="space-y-4 w-full bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-800 rounded-xl p-6 shadow-sm"
+            >
               <!-- 👑 COMPONENTE DE PESTAÑAS DE NUXT UI -->
               <!-- Pasamos el array de pestañas mapeado para que la interfaz dibuje los botones superiores -->
               <UTabs
@@ -665,32 +905,77 @@ function agregarCampoAPestaña() {
                   <div class="mt-6 space-y-4 animate-fade-in">
                     <!-- Iteramos únicamente los bloques pertenecientes a esta pestaña activa -->
                     <div
-                      v-for="(block, nestedBlockIndex) in item.blocks || []"
-                      :key="`${block.id || 'block'}-${nestedBlockIndex}`"
+                      v-for="(nestedBlock, nestedBlockIndex) in item.blocks || []"
+                      :key="`${nestedBlock.id || 'block'}-${nestedBlockIndex}`"
                       class="w-full mb-4"
                     >
-
                       <!-- Formulario de campos dinámicos -->
                       <UForm
-                        v-if="block.type === 'form-fields'"
-                        :id="block.formId"
+                        v-if="nestedBlock.type === 'form-fields'"
+                        :id="nestedBlock.formId"
                         :schema="null"
                         :state="profileState"
-                        @submit="(e) => onSubmit(e, block.apiPut || '/api/user/profile')"
+                        @submit="(e) => onSubmit(e, nestedBlock)"
                       >
                         <UPageCard
-                          :title="block.title"
-                          :description="block.description"
+                          :title="nestedBlock.title"
+                          :description="nestedBlock.description"
                           variant="naked"
                           orientation="horizontal"
                           class="mb-4"
                         >
-                          <UButton
-                            label="Grabar cambios"
-                            color="primary"
-                            type="submit"
-                            class="w-fit lg:ms-auto"
-                          />
+                          <div class="flex items-center gap-2 w-full lg:ms-auto justify-end">
+                            <!-- ACTVT 01 (o '*'): Crear -->
+                            <UButton
+                              v-if="formPerms.create && !isEditMode(nestedBlock)"
+                              label="Crear"
+                              color="primary"
+                              icon="i-lucide-plus"
+                              class="w-fit"
+                              @click="crearNuevoRegistro(nestedBlock)"
+                            />
+                            <!-- ACTVT 02 (o '*'): Modificar el registro seleccionado -->
+                            <UButton
+                              v-if="formPerms.update && !isEditMode(nestedBlock)"
+                              label="Modificar"
+                              color="primary"
+                              variant="outline"
+                              icon="i-lucide-pencil"
+                              class="w-fit"
+                              :disabled="!hayRegistroSeleccionado()"
+                              @click="modificarRegistro(nestedBlock)"
+                            />
+                            <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
+                            <UButton
+                              v-if="formPerms.delete && !isEditMode(nestedBlock)"
+                              label="Borrar"
+                              color="error"
+                              variant="outline"
+                              icon="i-lucide-trash"
+                              class="w-fit"
+                              :disabled="!hayRegistroSeleccionado()"
+                              @click="borrarRegistro(nestedBlock)"
+                            />
+                            <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
+                            <UButton
+                              v-if="isEditMode(nestedBlock)"
+                              label="Grabar cambios"
+                              color="primary"
+                              type="submit"
+                              icon="i-lucide-save"
+                              class="w-fit"
+                            />
+                            <!-- 👑 Botón Cancelar (solo en modo edición) -->
+                            <UButton
+                              v-if="isEditMode(nestedBlock)"
+                              label="Cancelar"
+                              color="neutral"
+                              variant="outline"
+                              icon="i-lucide-x"
+                              class="w-fit"
+                              @click="salirDeEdicion(nestedBlock)"
+                            />
+                          </div>
                         </UPageCard>
 
                         <UPageCard
@@ -699,29 +984,61 @@ function agregarCampoAPestaña() {
                         >
                           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
                             <div
-                              v-for="field in block.fields || []"
+                              v-for="field in nestedBlock.fields || []"
                               :key="field.id"
                               :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
                               class="w-full"
                             >
-                              <UFormField :label="field.label">
-                                <UInput
-                                  v-if="field.type === 'text' || field.type === 'number'"
+                              <UFormField
+                                :name="field.id"
+                                :label="field.label"
+                                :required="field.required"
+                              >
+                                <UTextarea
+                                  v-if="field.type === 'textarea'"
                                   v-model="profileState[field.id]"
-                                  :type="field.type"
-                                  placeholder="Escribe aquí..."
+                                  :rows="3"
                                   class="w-full"
+                                  :disabled="!isEditMode(nestedBlock)"
                                 />
                                 <UCheckbox
                                   v-else-if="field.type === 'checkbox'"
                                   v-model="profileState[field.id]"
                                   :label="field.label"
+                                  :disabled="!isEditMode(nestedBlock)"
                                 />
-                                <UTextarea
-                                  v-else-if="field.type === 'textarea'"
+                                <USelectMenu
+                                  v-else-if="isUserReferenceField(field.id, nestedBlock.tableName)"
                                   v-model="profileState[field.id]"
-                                  :rows="3"
+                                  :items="listaUsuariosDB"
+                                  label-key="email"
+                                  value-key="id"
+                                  searchable
+                                  placeholder="Buscar usuario en la tabla users..."
                                   class="w-full"
+                                  :disabled="!isEditMode(nestedBlock)"
+                                >
+                                  <template #item="{ item: userItem }">
+                                    <span class="text-sm font-normal text-gray-900 dark:text-gray-100">
+                                      {{ userItem.email }}
+                                    </span>
+                                  </template>
+                                </USelectMenu>
+                                <UInput
+                                  v-else-if="field.type === 'number'"
+                                  v-model.number="profileState[field.id]"
+                                  type="number"
+                                  placeholder="Escribe aquí..."
+                                  class="w-full"
+                                  :disabled="!isEditMode(nestedBlock)"
+                                />
+                                <UInput
+                                  v-else
+                                  v-model="profileState[field.id]"
+                                  :type="field.type"
+                                  placeholder="Escribe aquí..."
+                                  class="w-full"
+                                  :disabled="!isEditMode(nestedBlock)"
                                 />
                               </UFormField>
                             </div>
@@ -731,35 +1048,35 @@ function agregarCampoAPestaña() {
 
                       <!-- Tabla dinámica -->
                       <DynamicTableBlock
-                        v-else-if="block.type === 'dynamic-table'"
-                        :block="block"
-                        :rows="dataRows[block.id] || []"
-                        :selected-column-ids="selectedColumnsMap[block.id] || []"
-                        :user-fields="tableUserFields[block.tableName] || []"
+                        v-else-if="nestedBlock.type === 'dynamic-table'"
+                        :block="nestedBlock"
+                        :rows="getFilteredRows(nestedBlock)"
+                        :selected-column-ids="selectedColumnsMap[nestedBlock.id] || []"
+                        :user-fields="tableUserFields[nestedBlock.tableName] || []"
                         :users="listaUsuariosDB"
-                        @update:selected-column-ids="updateColumnVisibility(block.id, $event)"
-                        @select-row="cargarRegistroEnFormulario"
+                        @update:selected-column-ids="updateColumnVisibility(nestedBlock.id, $event)"
+                        @select-row="(row) => handleRowSelect(nestedBlock, row)"
                       />
 
                       <!-- Gestión SAP -->
                       <div
-                        v-else-if="block.type === 'sap-tabs'"
+                        v-else-if="nestedBlock.type === 'sap-tabs'"
                         class="space-y-4"
                       >
                         <div>
                           <h2 class="text-lg font-bold text-gray-900 dark:text-white">
-                            {{ block.title }}
+                            {{ nestedBlock.title }}
                           </h2>
                           <p
-                            v-if="block.description"
+                            v-if="nestedBlock.description"
                             class="text-xs text-gray-500 dark:text-gray-400"
                           >
-                            {{ block.description }}
+                            {{ nestedBlock.description }}
                           </p>
                         </div>
                         <div class="space-y-2">
                           <h3 class="text-sm font-semibold text-gray-700 dark:text-gray-300">
-                            {{ block.tableTitle || 'Matriz de Roles' }}
+                            {{ nestedBlock.tableTitle || 'Matriz de Roles' }}
                           </h3>
                           <UTable
                             :data="rolesConConteo"
@@ -770,21 +1087,43 @@ function agregarCampoAPestaña() {
                       </div>
 
                       <!-- Métricas / Stat cards -->
-                      <div v-else-if="block.type === 'stat-cards'" class="space-y-2">
-                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Métricas' }}</p>
+                      <div
+                        v-else-if="nestedBlock.type === 'stat-cards'"
+                        class="space-y-2"
+                      >
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                          {{ nestedBlock.title || 'Métricas' }}
+                        </p>
                         <div class="grid grid-cols-2 md:grid-cols-4 gap-3">
-                          <div v-for="(stat, sIdx) in (block.stats || [])" :key="sIdx" class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-white dark:bg-gray-900">
-                            <p class="text-[10px] uppercase text-gray-500">{{ stat.label }}</p>
-                            <p class="text-lg font-bold text-gray-900 dark:text-white">{{ stat.value }}</p>
+                          <div
+                            v-for="(stat, sIdx) in (nestedBlock.stats || [])"
+                            :key="sIdx"
+                            class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-white dark:bg-gray-900"
+                          >
+                            <p class="text-[10px] uppercase text-gray-500">
+                              {{ stat.label }}
+                            </p>
+                            <p class="text-lg font-bold text-gray-900 dark:text-white">
+                              {{ stat.value }}
+                            </p>
                           </div>
                         </div>
                       </div>
 
                       <!-- Auditoría / logs -->
-                      <div v-else-if="block.type === 'sap-logs'" class="space-y-2">
-                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Logs' }}</p>
+                      <div
+                        v-else-if="nestedBlock.type === 'sap-logs'"
+                        class="space-y-2"
+                      >
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                          {{ nestedBlock.title || 'Logs' }}
+                        </p>
                         <div class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-50 dark:bg-gray-900 max-h-60 overflow-y-auto">
-                          <div v-for="(log, lIdx) in (block.logs || [])?.slice(0, 100) || []" :key="lIdx" class="text-xs text-gray-600 dark:text-gray-400 py-1 border-b border-gray-100 dark:border-gray-800 last:border-0">
+                          <div
+                            v-for="(log, lIdx) in (nestedBlock.logs || [])?.slice(0, 100) || []"
+                            :key="lIdx"
+                            class="text-xs text-gray-600 dark:text-gray-400 py-1 border-b border-gray-100 dark:border-gray-800 last:border-0"
+                          >
                             <span class="font-mono text-primary-500">[{{ log.date || log.timestamp }}]</span>
                             <span class="ml-2">{{ log.action }}</span>
                           </div>
@@ -792,9 +1131,14 @@ function agregarCampoAPestaña() {
                       </div>
 
                       <!-- Código -->
-                      <div v-else-if="block.type === 'code-viewer'" class="space-y-2">
-                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">{{ block.title || 'Código' }}</p>
-                        <pre class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-950 text-gray-50 text-xs font-mono overflow-x-auto"><code>{{ block.code }}</code></pre>
+                      <div
+                        v-else-if="nestedBlock.type === 'code-viewer'"
+                        class="space-y-2"
+                      >
+                        <p class="text-xs font-semibold text-gray-700 dark:text-gray-300">
+                          {{ nestedBlock.title || 'Código' }}
+                        </p>
+                        <pre class="rounded-lg border border-gray-200 dark:border-gray-800 p-3 bg-gray-950 text-gray-50 text-xs font-mono overflow-x-auto"><code>{{ nestedBlock.code }}</code></pre>
                       </div>
                     </div>
                   </div>

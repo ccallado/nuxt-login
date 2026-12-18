@@ -2,6 +2,7 @@
 interface DatabaseColumn {
   name: string
   dataType: string
+  notNull?: boolean
 }
 
 interface DatabaseTable {
@@ -32,6 +33,12 @@ interface DataBlock {
   schemaType?: string
   fields?: FormField[]
   availableColumns?: AvailableColumn[]
+  onRowClickAction?: 'fill-form' | 'open-page'
+  filterByQueryParam?: boolean
+  queryParamField?: string
+  queryParamSource?: string
+  targetPage?: string
+  targetParam?: string
 }
 
 const props = defineProps<{
@@ -41,27 +48,53 @@ const props = defineProps<{
 
 const block = toRef(props, 'block')
 
-const databaseTableOptions = computed(() => props.tables.map(table => table.tableName))
+const tables = computed(() => (Array.isArray(props.tables) ? props.tables : []))
 
-const columnOptions = computed(() => {
-  const table = props.tables.find(item => item.tableName === block.value.tableName)
-  return (table?.columns || []).map(column => ({
-    label: `${column.name} (${column.dataType})`,
-    value: column.name
-  }))
-})
+const selectedTable = computed(() =>
+  tables.value.find(item => item.tableName === block.value?.tableName)
+)
+
+const databaseTableOptions = computed(() => tables.value.map(table => table.tableName))
+
+const columnOptions = computed(() => (selectedTable.value?.columns || []).map(column => ({
+  label: `${column.name} (${column.dataType})`,
+  value: column.name
+})))
 
 const formFieldTypes = ['text', 'number', 'email', 'textarea', 'checkbox']
+
+function inferFieldType(fieldName: string, dataType: string): string {
+  const normalizedName = fieldName.toLowerCase()
+  const normalizedType = dataType.toLowerCase()
+
+  if (normalizedName.includes('email')) return 'email'
+  if (['int', 'numeric', 'decimal', 'real', 'double precision'].some(t => normalizedType.includes(t))) {
+    return 'number'
+  }
+  if (normalizedType.includes('bool')) return 'checkbox'
+  return 'text'
+}
 
 function setTableDataSource(tableName: string) {
   block.value.tableName = tableName
 
+  const table = tables.value.find(item => item.tableName === tableName)
+
   if (block.value.type === 'form-fields') {
     block.value.apiPut = `/api/db/save-form?table=${encodeURIComponent(tableName)}`
+
+    // Rellenar automáticamente los campos del formulario con las columnas de la tabla seleccionada
+    if (table && (!block.value.fields || block.value.fields.length === 0)) {
+      block.value.fields = table.columns.map(column => ({
+        id: column.name,
+        type: inferFieldType(column.name, column.dataType),
+        label: column.name,
+        required: column.notNull ?? false
+      }))
+    }
     return
   }
 
-  const table = props.tables.find(item => item.tableName === tableName)
   block.value.availableColumns = (table?.columns || []).map(column => ({
     id: column.name,
     label: column.name,
@@ -69,16 +102,67 @@ function setTableDataSource(tableName: string) {
   }))
 }
 
+// ══════════════════════════════════════════════════════════════════════════
+// Drag & Drop para reordenar campos (formulario) y columnas (tabla dinámica)
+// ══════════════════════════════════════════════════════════════════════════
+const draggedList = ref<'fields' | 'columns' | null>(null)
+const draggedIndex = ref<number | null>(null)
+
+const itemKeys = new WeakMap<object, string>()
+let nextItemKey = 0
+
+function getItemKey(item: object): string {
+  let key = itemKeys.get(item)
+  if (!key) {
+    nextItemKey += 1
+    key = `item-${nextItemKey}`
+    itemKeys.set(item, key)
+  }
+  return key
+}
+
+function reorder<T>(array: T[], fromIndex: number, toIndex: number): T[] {
+  const result = [...array]
+  const [removed] = result.splice(fromIndex, 1)
+  if (removed !== undefined) {
+    result.splice(toIndex, 0, removed)
+  }
+  return result
+}
+
+function onDragStart(listType: 'fields' | 'columns', index: number) {
+  draggedList.value = listType
+  draggedIndex.value = index
+}
+
+function onDragEnd() {
+  draggedList.value = null
+  draggedIndex.value = null
+}
+
+function onDrop(listType: 'fields' | 'columns', targetIndex: number) {
+  const fromIndex = draggedIndex.value
+  if (draggedList.value !== listType || fromIndex === null || fromIndex === targetIndex) {
+    onDragEnd()
+    return
+  }
+
+  if (listType === 'fields') {
+    block.value.fields = reorder(block.value.fields || [], fromIndex, targetIndex)
+  } else {
+    block.value.availableColumns = reorder(block.value.availableColumns || [], fromIndex, targetIndex)
+  }
+
+  onDragEnd()
+}
+
 function applySourceField(field: FormField, fieldName: string) {
-  const column = columnOptions.value.find(item => item.value === fieldName)
+  const column = selectedTable.value?.columns.find(item => item.name === fieldName)
   if (!column) return
 
   field.id = fieldName
   field.label = fieldName
-  if (fieldName.toLowerCase().includes('email')) field.type = 'email'
-  else if (['integer', 'bigint', 'smallint', 'numeric', 'decimal', 'real', 'double precision'].some(type => column.label.toLowerCase().includes(`(${type})`))) field.type = 'number'
-  else if (column.label.toLowerCase().includes('bool')) field.type = 'checkbox'
-  else field.type = 'text'
+  field.type = inferFieldType(fieldName, column.dataType)
 }
 
 function applySourceColumn(column: AvailableColumn, columnName: string) {
@@ -172,8 +256,16 @@ function addColumn() {
         <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
           <div
             v-for="(field, index) in block.fields || []"
-            :key="index"
-            class="flex flex-col sm:flex-row gap-2 items-center bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800"
+            :key="getItemKey(field)"
+            draggable="true"
+            :class="[
+              'flex flex-col sm:flex-row gap-2 items-center bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800',
+              draggedList === 'fields' && draggedIndex === index ? 'opacity-50 ring-2 ring-primary-500' : ''
+            ]"
+            @dragstart="onDragStart('fields', index)"
+            @dragend="onDragEnd"
+            @dragover.prevent
+            @drop="onDrop('fields', index)"
           >
             <USelectMenu
               v-model="field.id"
@@ -235,6 +327,78 @@ function addColumn() {
         />
       </UFormField>
 
+      <div class="space-y-2 pt-2">
+        <div class="flex justify-between items-center">
+          <span class="text-xs font-semibold text-gray-700 dark:text-gray-300">Acción al hacer clic en fila:</span>
+        </div>
+        <UFormField label="Comportamiento">
+          <USelectMenu
+            v-model="block.onRowClickAction"
+            :items="[
+              { label: 'Rellenar formulario', value: 'fill-form' },
+              { label: 'Abrir página con ID', value: 'open-page' }
+            ]"
+            value-key="value"
+            label-key="label"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField
+          v-if="block.onRowClickAction === 'open-page'"
+          label="Página destino (slug)"
+          description="Ej: clientes/informe"
+        >
+          <UInput
+            v-model="block.targetPage"
+            placeholder="clientes/informe"
+            class="w-full"
+          />
+        </UFormField>
+        <UFormField
+          v-if="block.onRowClickAction === 'open-page'"
+          label="Parámetro ID"
+          description="Nombre del parámetro en la URL"
+        >
+          <UInput
+            v-model="block.targetParam"
+            placeholder="id"
+            class="w-full"
+          />
+        </UFormField>
+
+        <!-- Campos para filtrado por query param -->
+        <UFormField label="Filtrar por query param">
+          <USwitch
+            v-model="block.filterByQueryParam"
+            aria-label="Filtrar tabla por query param"
+          />
+        </UFormField>
+
+        <UFormField
+          v-if="block.filterByQueryParam"
+          label="Campo query param"
+          description="Ej: id_cliente, id_contrato, id_mov"
+        >
+          <UInput
+            v-model="block.queryParamField"
+            placeholder="id_cliente"
+            class="w-full"
+          />
+        </UFormField>
+
+        <UFormField
+          v-if="block.filterByQueryParam"
+          label="Fuente del parámetro"
+          description="Nombre que recibe la página destino"
+        >
+          <UInput
+            v-model="block.queryParamSource"
+            placeholder="id_contrato"
+            class="w-full"
+          />
+        </UFormField>
+      </div>
+
       <div class="space-y-2">
         <div class="flex justify-between items-center">
           <span class="text-xs font-semibold text-gray-700 dark:text-gray-300">Columnas de la tabla:</span>
@@ -250,8 +414,16 @@ function addColumn() {
         <div class="space-y-2 max-h-60 overflow-y-auto pr-1">
           <div
             v-for="(column, index) in block.availableColumns || []"
-            :key="index"
-            class="flex flex-wrap gap-2 items-center bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800"
+            :key="getItemKey(column)"
+            draggable="true"
+            :class="[
+              'flex flex-wrap gap-2 items-center bg-white dark:bg-gray-900 p-2 rounded-lg border border-gray-200 dark:border-gray-800',
+              draggedList === 'columns' && draggedIndex === index ? 'opacity-50 ring-2 ring-primary-500' : ''
+            ]"
+            @dragstart="onDragStart('columns', index)"
+            @dragend="onDragEnd"
+            @dragover.prevent
+            @drop="onDrop('columns', index)"
           >
             <USelectMenu
               v-model="column.id"

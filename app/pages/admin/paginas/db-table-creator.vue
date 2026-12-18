@@ -70,7 +70,7 @@ watch(() => tableForm.columns, (columns) => {
   })
 }, { deep: true, immediate: true })
 
-const { data: tablesData, refresh } = await useFetch<TableInfo[]>('/api/db/tables')
+const { data: tablesData } = await useFetch<TableInfo[]>('/api/db/tables')
 
 const refTableOptions = computed(() => {
   if (!tablesData.value) return []
@@ -103,20 +103,6 @@ const removeColumn = (index: number) => {
   tableForm.columns.splice(index, 1)
 }
 
-const initNewTableForm = () => {
-  router.push('/admin/paginas/db-table-creator')
-  isSubmitting.value = false
-  columnsToDrop.value = []
-  originalColumnNames.value = []
-  tableForm.tableName = ''
-  tableForm.columns = [ensureColumnReferences({
-    name: 'id',
-    type: 'integer',
-    notNull: true,
-    references: { table: '', column: '' }
-  })]
-}
-
 const loadTableForEdit = async () => {
   if (!tableNameParam.value) return
   try {
@@ -135,7 +121,7 @@ const loadTableForEdit = async () => {
     tableForm.tableName = table.tableName
 
     // Mapear columnas de forma segura
-    const mappedColumns: ColumnDraft[] = table.columns.map(col => {
+    const mappedColumns: ColumnDraft[] = table.columns.map((col) => {
       // Priorizar el campo 'type' del backend (que ya setea 'foreignkey' cuando hay FK)
       let type: ColumnType = (col.type === 'foreignkey') ? 'foreignkey' : 'text'
       if (type !== 'foreignkey') {
@@ -184,17 +170,19 @@ const saveTable = async () => {
   try {
     if (isEditing.value) {
       const rawAddColumns = tableForm.columns.filter(c => c.name && !originalColumnNames.value.includes(c.name))
-      const addColumns = rawAddColumns.map(c => {
+      const addColumns = rawAddColumns.map((c) => {
         const isFK = c.type === 'foreignkey'
         return {
           name: c.name,
           type: c.type,
           notNull: c.notNull,
           displayField: c.displayField || '',
-          references: isFK ? {
-            table: c.references?.table || '',
-            column: c.references?.column || 'id' 
-          } : undefined
+          references: isFK
+            ? {
+                table: c.references?.table || '',
+                column: c.references?.column || 'id'
+              }
+            : undefined
         }
       })
       await $fetch('/api/db/tables', {
@@ -212,10 +200,12 @@ const saveTable = async () => {
         type: c.type,
         notNull: c.notNull,
         displayField: c.displayField || '',
-        references: c.type === 'foreignkey' ? {
-          table: c.references?.table || '',
-          column: c.references?.column || 'id'
-        } : undefined
+        references: c.type === 'foreignkey'
+          ? {
+              table: c.references?.table || '',
+              column: c.references?.column || 'id'
+            }
+          : undefined
       }))
       await $fetch('/api/db/tables', {
         method: 'POST',
@@ -224,7 +214,7 @@ const saveTable = async () => {
           columns
         }
       })
-      toast.add({ title: 'Tabla creada', description: `"${tableForm.tableName}" se creó con éxito en PostgreSQL.`, color: 'success', icon: 'i-lucide-check' })
+      toast.add({ title: 'Tabla creada', description: `Se generaron el esquema Drizzle y la validación Zod, y se aplicó la migración de "${tableForm.tableName}".`, color: 'success', icon: 'i-lucide-check' })
     }
     router.push('/admin/paginas/db-tables-list')
   } catch (error) {
@@ -253,7 +243,7 @@ const saveTable = async () => {
     </template> -->
 
     <template #body>
-      <div class="flex flex-col gap-4 sm:gap-6 lg:gap-2 w-full lg:max-w-7xl mx-auto">
+      <div class="flex flex-col gap-4 sm:gap-6 lg:gap-2 w-full">
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white flex items-center gap-2">
             <UIcon
@@ -263,7 +253,7 @@ const saveTable = async () => {
             {{ isEditing ? `Editar Tabla: ${tableForm.tableName}` : 'Creación de Tabla (PostgreSQL)' }}
           </h1>
           <p class="text-sm text-gray-500 dark:text-gray-400">
-            {{ isEditing ? 'Modifica las columnas de esta tabla física existente.' : 'Define el esquema de una nueva tabla física en tu base de datos PostgreSQL.' }}
+            {{ isEditing ? 'Modifica las columnas de esta tabla física existente.' : 'Define la tabla. En desarrollo local se generarán el esquema Drizzle, la validación Zod y la migración.' }}
           </p>
         </div>
 
@@ -369,12 +359,6 @@ const saveTable = async () => {
               :label="isEditing ? 'Guardar Cambios' : ' Crear Tabla'"
               icon="i-lucide-check"
               @click="saveTable"
-            />
-            <UButton
-              color="neutral"
-              variant="ghost"
-              label="Volver al Listado"
-              @click="router.push('/admin/paginas/db-tables-list')"
             />
           </div>
         </div>

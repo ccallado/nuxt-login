@@ -42,6 +42,15 @@ const toast = useToast()
 const searchQuery = ref('')
 const isEditing = ref(false)
 const isSubmitting = ref(false)
+const deleteModalOpen = ref(false)
+const tablePendingDelete = ref<string | null>(null)
+const isDeletingTable = ref(false)
+
+watch(deleteModalOpen, (isOpen) => {
+  if (!isOpen && !isDeletingTable.value) {
+    tablePendingDelete.value = null
+  }
+})
 
 // 1. Cargar el listado real de tablas físicas desde PostgreSQL
 const { data: tablesData, refresh, status } = await useFetch<TableInfo[]>('/api/db/tables')
@@ -157,17 +166,19 @@ const saveTable = async () => {
   try {
     if (isEditing.value) {
       const rawAddColumns = tableForm.columns.filter(c => c.name && !originalColumnNames.value.includes(c.name))
-      const addColumns = rawAddColumns.map(c => {
+      const addColumns = rawAddColumns.map((c) => {
         const isFK = c.type === 'foreignkey'
         return {
           name: c.name,
           type: c.type,
           notNull: c.notNull,
           displayField: c.displayField || '',
-          references: isFK ? {
-            table: c.references?.table || '',
-            column: c.references?.column || 'id'
-          } : undefined
+          references: isFK
+            ? {
+                table: c.references?.table || '',
+                column: c.references?.column || 'id'
+              }
+            : undefined
         }
       })
       await $fetch('/api/db/tables', {
@@ -185,10 +196,12 @@ const saveTable = async () => {
         type: c.type,
         notNull: c.notNull,
         displayField: c.displayField || '',
-        references: c.type === 'foreignkey' ? {
-          table: c.references?.table || '',
-          column: c.references?.column || 'id'
-        } : undefined
+        references: c.type === 'foreignkey'
+          ? {
+              table: c.references?.table || '',
+              column: c.references?.column || 'id'
+            }
+          : undefined
       }))
       await $fetch('/api/db/tables', {
         method: 'POST',
@@ -209,24 +222,43 @@ const saveTable = async () => {
   }
 }
 
-const deleteTable = async (tableName: string) => {
-  if (!confirm(`¿Eliminar la tabla "${tableName}"? Esta acción destruirá todos sus datos de forma permanente.`)) return
+const requestDeleteTable = (tableName: string) => {
+  if (isDeletingTable.value) return
+  tablePendingDelete.value = tableName
+  deleteModalOpen.value = true
+}
 
+const deleteTable = async () => {
+  const tableName = tablePendingDelete.value
+  if (!tableName) return
+
+  isDeletingTable.value = true
   try {
-    await $fetch(`/api/db/tables?table=${tableName}`, { method: 'DELETE' })
-    toast.add({ title: 'Tabla eliminada', description: `"${tableName}" se eliminó de PostgreSQL.`, color: 'success', icon: 'i-lucide-trash' })
+    const result = await $fetch<{ removedFiles: string[] }>(`/api/db/tables?table=${tableName}`, { method: 'DELETE' })
+    toast.add({
+      title: 'Tabla eliminada',
+      description: result.removedFiles.length
+        ? `"${tableName}" se eliminó de PostgreSQL y se limpiaron sus archivos de esquema y validación.`
+        : `"${tableName}" se eliminó de PostgreSQL.`,
+      color: 'success',
+      icon: 'i-lucide-trash'
+    })
     if (tableForm.tableName === tableName) initNewTableForm()
     await refresh()
+    deleteModalOpen.value = false
+    tablePendingDelete.value = null
   } catch (error) {
     const err = error as NuxtError<{ message?: string }>
     toast.add({ title: 'Error', description: err.data?.message || 'No se pudo eliminar la tabla.', color: 'error' })
+  } finally {
+    isDeletingTable.value = false
   }
 }
 </script>
 
 <template>
   <div class="space-y-2">
-  <!-- <NuxtLayout name="dashboard-layout"> -->
+    <!-- <NuxtLayout name="dashboard-layout"> -->
     <UDashboardPanel
       grow
       class="flex flex-col min-w-0 w-full h-full"
@@ -237,7 +269,7 @@ const deleteTable = async (tableName: string) => {
         </template>
       </UDashboardNavbar> -->
       <div class="p-6 space-y-2">
-     <!-- <div class="p-6 space-y-6 flex-1 min-h-0"> -->
+        <!-- <div class="p-6 space-y-6 flex-1 min-h-0"> -->
         <div>
           <h1 class="text-2xl font-bold text-gray-900 dark:text-white">
             Generador Visual de Tablas (PostgreSQL)
@@ -331,8 +363,9 @@ const deleteTable = async (tableName: string) => {
                       variant="ghost"
                       icon="i-lucide-trash"
                       size="sm"
-                      :disabled="row.original.isProtected"
-                      @click="deleteTable(row.original.tableName)"
+                      :loading="isDeletingTable && tablePendingDelete === row.original.tableName"
+                      :disabled="row.original.isProtected || isDeletingTable"
+                      @click="requestDeleteTable(row.original.tableName)"
                     />
                   </div>
                 </template>
@@ -468,6 +501,48 @@ const deleteTable = async (tableName: string) => {
         </div>
       </div>
     </UDashboardPanel>
-  <!-- </NuxtLayout> -->
+    <!-- </NuxtLayout> -->
+
+    <UModal
+      v-model:open="deleteModalOpen"
+      title="Eliminar tabla"
+      description="Esta acción eliminará la tabla y todos sus datos de forma permanente."
+    >
+      <template #body>
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          ¿Seguro que quieres eliminar la tabla
+          <strong class="font-semibold text-gray-900 dark:text-white">
+            {{ tablePendingDelete }}
+          </strong>?
+        </p>
+        <UAlert
+          class="mt-4"
+          color="error"
+          variant="soft"
+          icon="i-lucide-triangle-alert"
+          title="Esta acción no se puede deshacer."
+        />
+      </template>
+
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton
+            color="neutral"
+            variant="outline"
+            label="Cancelar"
+            :disabled="isDeletingTable"
+            @click="deleteModalOpen = false"
+          />
+          <UButton
+            color="error"
+            icon="i-lucide-trash"
+            label="Eliminar tabla"
+            :loading="isDeletingTable"
+            :disabled="!tablePendingDelete"
+            @click="deleteTable"
+          />
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>

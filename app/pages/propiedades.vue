@@ -29,10 +29,10 @@ const breadcrumbLabel = computed(() => propertyPageLabels[route.path])
         </template>
       </UDashboardNavbar>
 
-      <UDashboardToolbar
-        class="overflow-visible"
-      >
-        <SubMenuDinamico />        <!-- NOTE: El array reactivo computado 'links' filtrará las pestañas automáticamente aquí -->
+      <UDashboardToolbar class="overflow-visible">
+        <template #left>
+          <SubMenuDinamico />
+        </template>
       </UDashboardToolbar>
     </template>
 

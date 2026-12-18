@@ -27,9 +27,13 @@ definePageMeta({
         color="neutral"
         class="w-fit lg:ms-auto"
       />
-      <div v-if="status === 'pending'">Cargando propiedades...</div>
+      <div v-if="status === 'pending'">
+        Cargando propiedades...
+      </div>
 
-      <div v-else-if="propiedades?.length === 0">No hay propiedades disponibles.</div>
+      <div v-else-if="propiedades?.length === 0">
+        No hay propiedades disponibles.
+      </div>
 
       <section
         v-else
