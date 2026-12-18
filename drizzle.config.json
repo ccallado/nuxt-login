@@ -1,9 +1,0 @@
-{
-  "dialect": "postgresql",
-  "driver": "pglite",
-  "schema": "./server/db/schema.ts",
-  "out": "./server/db/migrations/postgresql",
-  "dbCredentials": {
-    "url": "./.data/db/pglite"
-  }
-}

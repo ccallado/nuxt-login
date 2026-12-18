@@ -1,118 +1,244 @@
-# Estructura del Proyecto: 04-login (Nuxt 4)
+# 04-login: documentación técnica
 
-## Resumen General
+Aplicación Nuxt 4 con usuarios, sesiones y un modelo de permisos propio basado en **objetos de autorización y actividades**. Los nombres (objeto, ACTVT, roles) están inspirados en las autorizaciones de SAP, pero la aplicación no se conecta con SAP.
 
-Este es un proyecto Nuxt para autenticación de usuarios y control de acceso propio, con PostgreSQL gestionado mediante Drizzle ORM. Incluye inicio de sesión con credenciales y proveedores SSO como Google o GitHub. El modelo de permisos toma conceptos de las autorizaciones SAP como referencia de diseño; no se conecta ni se integra con SAP.
+Además de la autenticación, incluye:
 
----
-
-## 📁 Estructura de Archivos Principal
-
-```
-/home/ccalladol/PycharmProjects/04-login/
-├── package.json                  # Dependencias (Nuxt 4.5.2, Drizzle, bcrypt, JWT, etc.)
-├── pnpm-workspace.yaml           # Configuración del workspace pnpm
-├── .nuxt/                        # Configuración Nuxt
-│   ├── nuxt.config.ts            # Configuración global de Nuxt
-│   └── .nuxt/ui/                 # Componentes UI de Nuxt (toasts, modales, etc.)
-├── app/                          # Código frontend (Nuxt 4)
-│   ├── components/               # Componentes reutilizables
-│   ├── layouts/                  # Layouts (default-layout, navbar-dashboard, etc.)
-│   ├── pages/                    # Páginas de la aplicación
-│   │   ├── login.vue            # Página de login
-│   │   ├── register.vue         # Página de registro
-│   │   ├── index.vue            # Página principal
-│   │   └── ... (más páginas)
-│   ├── composables/              # Composables personalizados
-│   │   └── useSAPAuth.ts        # Evaluación del modelo de permisos de la aplicación
-│   ├── middleware/               # Middlewares de ruta
-│   │   └── authenticated.ts     # Middleware de autenticación
-│   ├── utils/                    # Utilidades (actualiza-session, etc.)
-│   └── app.config.ts             # Configuración de la app Nuxt
-├── server/                       # Backend API (Node.js + Drizzle ORM)
-│   ├── api/                      # Endpoints REST
-│   │   ├── user/                 # Autenticación y usuarios
-│   │   │   ├── login.post.ts    # Login con email/password
-│   │   │   └── register.post.ts # Registro
-│   │   ├── auth/                # Autenticación SSO (Google, GitHub)
-│   │   │   └── sync-check.get.ts # Verificación de sincronización
-│   │   └── db/                   # Operaciones CRUD en PostgreSQL
-│   │       └── schema.ts         # Definición de tablas (users, accounts, sap_objects, etc.)
-│   └── db/                       # Base de datos PostgreSQL
-│       └── migrations/           # Migraciones SQL
-└── .github/                     # Workflow CI/CD
-```
+- un **menú lateral configurable** desde la base de datos;
+- un **creador de páginas** que monta pantallas con tablas y formularios sobre cualquier tabla de PostgreSQL;
+- un informe de inversiones de clientes.
 
 ---
 
-## 🔧 Componentes Clave
+## Puesta en marcha
 
-### 1. **Frontend (Nuxt 4)**
-- **`app/pages/login.vue`** – Página de inicio de sesión con formulario Zod validado
-- **`app/pages/register.vue`** – Página de registro
-- **`app/layouts/default-layout.vue`** – Layout principal con menú lateral
-- **`app/components/`** – Componentes reutilizables (UAuthForm, UToast, etc.)
-- **`app/middleware/authenticated.ts`** – Middleware que protege rutas privadas, verifica sesiones activas y permisos de la aplicación
+Requisitos: Node 22, pnpm y PostgreSQL. Para PostgreSQL vale `docker compose up db`.
 
-### 2. **Backend (Server API)**
-- **`server/api/user/login.post.ts`** – Endpoint `/api/user/login` para autenticación por email/password
-- **`server/api/auth/sync-check.get.ts`** – Verifica si hay necesidad de refresco de sesiones
-- **`server/db/schema.ts`** – Esquema completo de PostgreSQL con:
-  - `users` – Tabla de usuarios
-  - `account` – Cuentas de proveedores (Google, GitHub, etc.)
-  - `sap_objects_master` – Catálogo de objetos de autorización del modelo de permisos (nombres inspirados en SAP)
-  - `sap_object_fields` – Campos de esos objetos de autorización
-  - `master_roles` – Roles maestros (user, editor, admin)
-  - `users_to_roles` – Relación usuario-rol
-  - `user_sessions` – Control de sesiones activas
-  - `navigation_menu` – Menú con requisitos de autorización de la aplicación (objeto, actividad, variantes)
-  - `pages` – Definición de páginas con requisitos de autorización de la aplicación
+```bash
+pnpm install
+cp .env.example .env   # y rellena los valores
+pnpm dev               # http://localhost:3000
+```
 
-### 3. **Autorización de la aplicación**
-- **`app/composables/useSAPAuth.ts`** – Composable con nombre heredado que evalúa permisos propios de la aplicación usando objetos, actividades y variantes organizacionales; no realiza llamadas a SAP
-- **`app/middleware/authenticated.ts`** – Middleware que aplica el control de acceso de la aplicación
+En desarrollo, NuxtHub aplica las migraciones al arrancar. En producción lo hace `server/plugins/migrations.ts`, que después carga los datos iniciales con la tarea `seed`.
 
-### 4. **Gestión de Sesiones**
-- **`server/api/db/tables.ts`** – Operaciones CRUD sobre las tablas de PostgreSQL
-- **`server/utils/actualiza-session.ts`** – Actualización de sesiones (refresh)
+| Comando | Qué hace |
+| --- | --- |
+| `pnpm dev` | Servidor de desarrollo |
+| `pnpm build` / `pnpm preview` | Compilar y probar la versión de producción |
+| `pnpm lint` | ESLint |
+| `pnpm typecheck` | Comprobación de tipos (`nuxt typecheck`) |
+| `pnpm test` | Tests (Vitest), ver [Tests](#tests) |
+| `pnpm drizzle:studio` | Explorador de la base de datos |
+
+CI (`.github/workflows/ci.yml`) ejecuta lint, typecheck y tests en cada push.
+
+### Variables de entorno (`.env`)
+
+| Variable | Uso |
+| --- | --- |
+| `POSTGRES_URL` | Conexión de la aplicación a PostgreSQL. NuxtHub la lee en tiempo de ejecución |
+| `DATABASE_URL` | Conexión para `drizzle-kit` y la tarea de seed |
+| `DB_USER`, `DB_PASSWORD`, `DB_NAME` | Credenciales del contenedor de `docker-compose.yml`. `DB_PASSWORD` es obligatoria |
+| `NUXT_SESSION_PASSWORD` | Clave de cifrado de la cookie de sesión (mínimo 32 caracteres) |
+| `NUXT_SESSION_NAME` | Nombre de la cookie de sesión |
+| `NUXT_SECRET_JWT_KEY` | Firma de los enlaces de verificación de correo y de recuperación de contraseña |
+| `APP_URL` | URL pública, usada en los enlaces de los correos |
+| `NUXT_NODEMAILER_HOST`, `_PORT`, `_AUTH_USER`, `_AUTH_PASS` | Servidor SMTP |
+| `NUXT_RESEND_API_KEY` | Envío por Resend (endpoint de prueba `/api/send-mail`) |
+| `NUXT_OAUTH_GITHUB_CLIENT_ID` / `_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` | Inicio de sesión con GitHub y Google |
+| `NUXT_PUBLIC_INTERVALO_TIEMPO_SESIONES` | Cada cuántos ms el cliente comprueba la sesión (por defecto 20000) |
+| `NUXT_PUBLIC_INTERVALO_SESIONES_INACTIVAS` | Tiempo tras el que una sesión inactiva se cierra (por defecto `30 minutes`) |
+
+---
+
+## Tecnologías
+
+- Nuxt 4, Nuxt UI 4 y Tailwind 4.
+- Servidor Nitro con `nuxt-auth-utils` (sesión en cookie cifrada) y login con GitHub o Google.
+- `@nuxthub/core` con Drizzle ORM y PostgreSQL (driver `postgres.js`).
+- Zod para validación, `bcryptjs` para contraseñas y `jsonwebtoken` para los enlaces de correo.
+- Vitest y PGlite para los tests.
+
+---
+
+## Estructura
+
+```text
+app/
+  pages/
+    [...slug].vue        Páginas dinámicas creadas con el creador de páginas
+    admin/paginas/       Creador de páginas, lista de páginas y de tablas, creador de tablas
+    admin/settings/      Menú, roles, objetos de autorización, miembros, sesiones, perfil
+    informe.vue          Informe de inversiones de clientes
+    login, register, auth/*   Acceso, registro, recuperación de contraseña, verificación de correo
+  layouts/dashboard-layout.vue   Menú lateral (filtrado por permisos)
+  components/            SubMenuDinamico, BackButton, DynamicTableBlock, PageDataBlockEditor…
+  composables/useSAPAuth.ts      checkAuthority() en el cliente
+  middleware/authenticated.ts    Protege las rutas según el meta de cada página
+server/
+  api/user/              Login, registro, perfil, contraseña, verificación de correo
+  api/auth/              OAuth, sesiones activas, sync-check, actividad de sesión
+  api/admin/             Menú, submenú, "volver atrás", roles, objetos de autorización
+  api/pages/             CRUD de páginas dinámicas
+  api/db/                Lectura de tablas (query), formularios (save-form), creación de tablas
+  middleware/session-verifier.ts  Exige sesión válida en /api (salvo la lista de rutas públicas)
+  utils/                 Permisos, acceso a tablas, límite de intentos, tokens, correo
+  db/schema.ts           Esquema Drizzle (más las tablas generadas en db/schema/)
+  db/migrations/postgresql/  Migraciones SQL
+  db/seeds/*.csv         Datos iniciales (la tarea server/tasks/seed.ts los carga por orden)
+shared/utils/            Código común a cliente y servidor (form-permissions, sap-schema…)
+tests/                   Tests de Vitest
+```
+
+---
+
+## Modelo de permisos
+
+### Roles y autorizaciones
+
+Un **rol** (`master_roles`) contiene una lista de autorizaciones:
+
+```json
+[{ "object": "CLIENTE", "fields": { "ACTVT": ["01", "02", "03"], "FIELD": ["NORTE"] } }]
+```
+
+- `object`: objeto de autorización. Los objetos se definen en `sap_objects_master` y sus campos en `sap_object_fields`.
+- `ACTVT`: actividades permitidas. `01` crear, `02` modificar, `03` ver, `04` borrar; `*` las concede todas.
+- Otros campos (por ejemplo `FIELD`): filtros organizacionales; `*` admite cualquier valor.
+
+Al iniciar sesión, las autorizaciones de los roles del usuario (`users_to_roles`) se guardan en la sesión cifrada.
+
+Si un administrador cambia los roles, se actualiza `users.auth_updated_at`. El cliente consulta `/api/auth/sync-check` y recarga la sesión cuando esa fecha es posterior al inicio de la sesión.
+
+La misma regla se evalúa en el cliente (`useSAPAuth().checkAuthority`) y en el servidor (`hasAuthority`, en `server/utils/authorization.ts`); las dos usan `matchesAuthority` de `shared/utils/form-permissions.ts`.
+
+El **administrador** es quien tiene el objeto `ADMIN` con actividad `01` (o `*`): `requireAdmin()`.
+
+### Páginas
+
+Cada página puede declarar en su `meta`:
+
+- `obj_req`: objeto de autorización exigido. Si no tiene, la página es pública para usuarios con sesión.
+- `act_req`: actividad exigida para abrirla. Por defecto `03`.
+- `var_req`: valor exigido en `FIELD`.
+
+El middleware `authenticated` lo comprueba en el cliente. El servidor aplica la misma regla (`canOpenPage`) antes de servir datos de las tablas de la página.
+
+### Menú
+
+Cada elemento de `navigation_menu` puede tener `objReq`, `actReq` (por defecto `03`) y `varReq`:
+
+- Un elemento **sin objeto** lo ve todo el mundo, también sin sesión.
+- Con objeto, hace falta sesión y esa autorización (`canSeeMenuItem`, en `server/utils/menu-access.ts`). El filtrado se hace en el servidor y se repite en el cliente.
+- Un padre sin URL lleva a su primer hijo autorizado. Un padre sin URL y sin hijos visibles no se muestra.
+- El botón **Volver atrás** (`/api/admin/menu-back`) sube por el árbol del menú:
+  - Si el padre tiene URL, ese es el destino.
+  - Si no la tiene, va al primer hijo autorizado del padre.
+  - Si ese destino es la página actual, o el padre no se ve, sube otro nivel.
+  - Si se acaba el árbol, vuelve a la página inicial.
+
+### Formularios de las páginas dinámicas
+
+Los botones de un bloque formulario dependen de las actividades del usuario sobre el `obj_req` de la página (`getFormPermissions`):
+
+| ACTVT | Botones |
+| --- | --- |
+| `*` | Crear, Modificar, Borrar |
+| `01` | Crear |
+| `02` | Modificar |
+| `03` | Ninguno (solo consulta) |
+| `04` | Borrar |
+
+El servidor lo vuelve a comprobar en `requireTableAccess(event, tabla, { activity })`. Solo se acepta la escritura si existe una página que cumpla tres condiciones:
+
+- el usuario puede abrirla;
+- tiene un **formulario** (`form-fields`) sobre esa tabla;
+- el usuario tiene esa actividad en el objeto de la página.
+
+Las tablas del núcleo (`users`, `pages`, `navigation_menu`, `master_roles`, etc.) nunca se escriben desde estos endpoints. El administrador puede leer cualquier otra tabla, pero no escribir en ella sin ese permiso.
+
+---
+
+## Páginas dinámicas
+
+El creador de páginas (`/admin/paginas/page-creator`) guarda en `pages.content` una lista de bloques:
+
+- `text`, `stat-cards`, `code-viewer`, `sap-logs`, `sap-tabs`;
+- `dynamic-table`: tabla de datos de una tabla de PostgreSQL;
+- `form-fields` y `form-fields-tabs`: formularios.
+
+La página se sirve en su `slug` mediante `app/pages/[...slug].vue`.
+
+- **Lectura:** `GET /api/db/query?table=…` devuelve hasta 100 filas, las claves foráneas y la clave primaria. Con `&meta=1`, solo la estructura.
+- **Escritura:** `POST|PUT|DELETE /api/db/save-form?table=…` (`server/api/db/save-form.ts`).
+  - El registro se identifica por la **clave primaria real** de la tabla (`id`, `id_cliente`, un uuid…). Modificar y borrar exigen una clave de una sola columna.
+  - Los valores viajan como parámetros y PostgreSQL los convierte al tipo de la columna.
+  - Los campos que no son columnas se guardan en el JSONB `datos_dinamicos`, si la tabla lo tiene. Al modificar, ese JSONB se sustituye entero.
+  - Modificar o borrar un registro que no existe responde 404.
+- Cada formulario de la página tiene su propio estado. Al elegir una fila de una tabla, se cargan los formularios que escriben en esa misma tabla; si ninguno lo hace, todos.
 
 ### Creación de tablas
 
-Desde **Listar Tablas**, un administrador puede crear tablas en desarrollo local. La operación genera el esquema Drizzle en `server/db/schema/`, la validación de inserción/lectura en `shared/zod/`, crea una migración con `nuxt-db generate` y la aplica con `nuxt-db migrate`. Los archivos generados deben versionarse para incluir el esquema y la migración en el siguiente despliegue. Esta operación no está disponible en producción.
+Desde **Listar tablas** (`/admin/paginas/db-tables-list`), un administrador puede crear tablas, solo en desarrollo local. La operación hace cuatro cosas:
+
+1. Genera el esquema Drizzle en `server/db/schema/`.
+2. Genera la validación Zod en `shared/zod/`.
+3. Crea una migración con `nuxt-db generate`.
+4. La aplica con `nuxt-db migrate`.
+
+Hay que versionar los archivos generados para que lleguen al siguiente despliegue.
 
 ---
 
-## 🚀 Flujo de Autenticación
+## Autenticación y sesiones
 
-1. **Login** → `server/api/user/login.post.ts` valida credenciales (email/password)
-2. **Registro** → `server/api/user/register.post.ts` crea un nuevo usuario
-3. **Sesión** → Se guarda en `user_sessions` y se crea registro en `users`
-4. **Autorización** → `useSAPAuth()` evalúa los permisos propios de la aplicación, siguiendo un modelo inspirado conceptualmente en SAP
-5. **Protección de rutas** → `authenticated` middleware asegura que solo usuarios autenticados acceden a páginas protegidas
+- **Login** (`/api/user/login`):
+  - Responde el mismo mensaje si el usuario no existe y si la contraseña es incorrecta.
+  - Admite 5 fallos por cuenta y 30 intentos por IP cada 15 minutos.
+  - Si el correo no está verificado, reenvía el enlace (como máximo 3 veces por hora).
+- **Registro** (`/api/user/register`):
+  - Responde lo mismo exista o no el correo, para no revelar qué cuentas existen.
+  - Crea el usuario y su cuenta en una transacción.
+  - Admite 5 registros por hora e IP.
+- **Recuperar contraseña:**
+  - El enlace caduca a los 15 minutos.
+  - Sirve **una sola vez**: lleva una huella de la contraseña actual y deja de valer al cambiarla.
+- **Sesiones:**
+  - Cada inicio de sesión crea una fila en `user_sessions`.
+  - `server/middleware/session-verifier.ts` rechaza peticiones a `/api` con una sesión cerrada o caducada.
+  - El plugin `session-activity.client.ts` mantiene viva la sesión mientras hay actividad.
+  - El administrador ve y cierra sesiones en `/admin/settings/sesiones`.
+
+El límite de intentos (`server/utils/rate-limit.ts`) se guarda en memoria. Con varias instancias del servidor, cada una lleva su propia cuenta; habría que moverlo a Redis o a la base de datos.
 
 ---
 
-## 📦 Dependencias Principales
+## Base de datos
 
-| Categoría | Paquete | Versión |
-|-----------|---------|---------|
-| Framework | `@nuxt/ui` | 4.11.1 |
-| ORM | `drizzle-orm` | 0.31.10 |
-| Base de datos | `postgres` | 3.4.9 |
-| Autenticación | `bcryptjs` | 3.0.3 |
-| JWT | `jsonwebtoken` | 9.0.3 |
-| Validador | `zod` | 4.6.5 |
-| API | `nuxt` | 4.5.2 |
+- Esquema: `server/db/schema.ts` y las tablas generadas en `server/db/schema/`.
+- Migraciones: `server/db/migrations/postgresql/`.
+  - NuxtHub las aplica por nombre de archivo y las registra en `_hub_migrations`.
+  - Editar una migración ya aplicada no la vuelve a ejecutar.
+  - Las tres primeras son idempotentes (`IF NOT EXISTS`), para bases de datos creadas antes.
+- Datos iniciales: `server/db/seeds/NN_tabla.csv`, cargados en orden por la tarea `seed`. Los datos de clientes son ficticios.
 
 ---
 
-## ✅ Conclusión
+## Tests
 
-Este proyecto es una aplicación de **autenticación y control de acceso** construida con **Nuxt 4** y **PostgreSQL**. No tiene integración con SAP; sus conceptos de autorización sirven como referencia para el modelo de permisos de la aplicación. La arquitectura incluye:
+`pnpm test` ejecuta los tests de `tests/` con Vitest:
 
-- **Frontend**: Nuxt 4 con componentes reutilizables y middleware de protección
-- **Backend**: API REST con Drizzle ORM para operaciones CRUD
-- **Seguridad**: Autenticación por contraseña y proveedores SSO (Google, GitHub), junto con autorización propia basada en metadatos
-- **Gestión de sesiones**: Control de sesiones activas y refresco automático
+- Cargan los módulos reales del servidor sin arrancar Nuxt.
+- `tests/setup.ts` simula los auto-imports de Nitro (`createError`, `getUserSession`, `db`…).
+- `tests/helpers.ts` permite fijar la petición, el usuario y la base de datos de cada test.
 
-El proyecto está listo para desarrollo y despliegue, con una estructura clara separando frontend y backend, y con todas las tablas de la base de datos definidas en el esquema Drizzle.
+| Fichero | Cubre |
+| --- | --- |
+| `form-permissions.test.ts` | Botones por actividad, filtros `FIELD` |
+| `authorization.test.ts` | 401/403, administrador |
+| `table-access.test.ts` | Lectura y escritura de tablas, tablas del núcleo |
+| `menu.test.ts` | Visibilidad del menú y botón Volver atrás |
+| `password-reset-token.test.ts` | Enlace de recuperación de un solo uso |
+| `rate-limit.test.ts` | Límite de intentos |
+| `save-form.test.ts` | Formularios contra PostgreSQL en memoria (PGlite) |
