@@ -6,16 +6,14 @@ export default defineNuxtConfig({
   devtools: {
     enabled: true
   },
-  icon: {
-    clientBundle: {
-      icons: navigationIconBundleNames,
-      scan: true
-    }
-  },
 
   css: ['~/assets/css/main.css'],
 
   runtimeConfig: {
+    session: {
+      name: process.env.NUXT_SESSION_NAME || 'nuxt-session',
+      password: process.env.NUXT_SESSION_PASSWORD || 'change-me-in-production-min-32-chars'
+    },
     nodemailer: {
       host: '',
       port: 587,
@@ -29,13 +27,12 @@ export default defineNuxtConfig({
 
     public: {
       baseApi: '',
-      appUrl: process.env.APP_URL || 'http://localhost:3000',
-      intervaloTiempoSesiones: 20_000,
-      intervaloSesionesInactivas: '30 minutes'
+      appUrl: process.env.APP_URL ?? '',
+      intervaloTiempoSesiones: parseInt(process.env.NUXT_PUBLIC_INTERVALO_TIEMPO_SESIONES ?? '20000', 10),
+      intervaloSesionesInactivas: process.env.NUXT_PUBLIC_INTERVALO_SESIONES_INACTIVAS ?? '30 minutes'
     }
   },
   routeRules: {
-    '/': { prerender: true },
     '/admin/**': { ssr: false }
   },
 
@@ -50,9 +47,11 @@ export default defineNuxtConfig({
   hub: {
     db: {
       dialect: 'postgresql',
-      connection: {
-        url: process.env.POSTGRES_URL // Variable de entorno en Vercel
-      },
+      // connection.url intentionally NOT set: @nuxthub/core would bake the
+      // build-time value into @nuxthub/db/db.mjs as a hardcoded string
+      // (localhost:5432 from .env during Docker build). Omitting it makes
+      // db.mjs generate `process.env.POSTGRES_URL || ...` which reads the
+      // correct runtime value (db:5432) from Docker environment variables.
       applyMigrationsDuringBuild: false // Crucial para evitar el error de build
     }
   },
@@ -60,7 +59,7 @@ export default defineNuxtConfig({
   vite: {
     optimizeDeps: {
       include: [
-        'zod', // Fuerza a Vite a pre-empaquetar Zod desde el inicio
+        'zod' // Fuerza a Vite a pre-empaquetar Zod desde el inicio
       ]
     }
   },
@@ -71,6 +70,12 @@ export default defineNuxtConfig({
         commaDangle: 'never',
         braceStyle: '1tbs'
       }
+    }
+  },
+  icon: {
+    clientBundle: {
+      icons: navigationIconBundleNames,
+      scan: true
     }
   }
 })

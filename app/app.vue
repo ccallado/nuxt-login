@@ -11,7 +11,8 @@ async function refreshSessionActivity() {
 
   heartbeatInProgress = true
   try {
-    await $fetch('/api/auth/sync-check')
+    // Refresca la actividad en la base de datos para evitar que la sesión expire por inactividad
+    await $fetch('/api/auth/session-activity', { method: 'POST' })
   } catch (error) {
     console.warn('No se pudo actualizar la actividad de la sesión', error)
   } finally {

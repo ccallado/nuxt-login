@@ -466,6 +466,56 @@
       text-align: center;
       font-weight: 500;
     }
+
+    .confirmation-dialog {
+      width: min(420px, calc(100vw - 32px));
+      margin: auto;
+      padding: 24px;
+      color: var(--text-primary);
+      background: var(--card-bg);
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-lg);
+      box-shadow: var(--shadow-lg);
+    }
+
+    .confirmation-dialog::backdrop {
+      background: rgba(15, 23, 42, 0.6);
+      backdrop-filter: blur(2px);
+    }
+
+    .confirmation-dialog h2 {
+      margin-bottom: 8px;
+      font-size: 18px;
+    }
+
+    .confirmation-dialog p {
+      color: var(--text-secondary);
+      font-size: 14px;
+      line-height: 1.5;
+    }
+
+    .confirmation-dialog form {
+      display: flex;
+      justify-content: flex-end;
+      gap: 8px;
+      margin-top: 24px;
+    }
+
+    .confirmation-dialog button {
+      padding: 9px 14px;
+      border: 1px solid var(--border-color);
+      border-radius: var(--radius-sm);
+      background: var(--card-bg);
+      color: var(--text-secondary);
+      font-weight: 600;
+      cursor: pointer;
+    }
+
+    .confirmation-dialog button[value="confirm"] {
+      border-color: var(--danger);
+      background: var(--danger);
+      color: #ffffff;
+    }
   </style>
 </head>
 <body>
@@ -530,6 +580,20 @@
     Crafted with passion • TaskFlow App
   </div>
 
+  <dialog
+    id="confirmation-dialog"
+    class="confirmation-dialog"
+    aria-labelledby="confirmation-title"
+    aria-describedby="confirmation-message"
+  >
+    <h2 id="confirmation-title"></h2>
+    <p id="confirmation-message"></p>
+    <form method="dialog">
+      <button value="cancel">Cancel</button>
+      <button value="confirm">Delete all tasks</button>
+    </form>
+  </dialog>
+
   <script>
     // Theme Management
     const themeToggleBtn = document.getElementById('theme-toggle');
@@ -580,6 +644,22 @@
     const clearAllBtn = document.getElementById('clear-all');
     const filterButtons = document.querySelectorAll('.filter-btn');
     const footerActions = document.getElementById('footer-actions');
+    const confirmationDialog = document.getElementById('confirmation-dialog');
+    const confirmationTitle = document.getElementById('confirmation-title');
+    const confirmationMessage = document.getElementById('confirmation-message');
+
+    function showConfirmationDialog(title, message) {
+      confirmationTitle.textContent = title;
+      confirmationMessage.textContent = message;
+      confirmationDialog.returnValue = '';
+      confirmationDialog.showModal();
+
+      return new Promise((resolve) => {
+        confirmationDialog.addEventListener('close', () => {
+          resolve(confirmationDialog.returnValue === 'confirm');
+        }, { once: true });
+      });
+    }
 
     // Load from LocalStorage
     function loadTodos() {
@@ -745,8 +825,8 @@
       render();
     });
 
-    clearAllBtn.addEventListener('click', () => {
-      if (confirm('Are you sure you want to delete all tasks?')) {
+    clearAllBtn.addEventListener('click', async () => {
+      if (await showConfirmationDialog('Clear all tasks?', 'This will permanently delete all tasks.')) {
         todos = [];
         saveTodos();
         render();
