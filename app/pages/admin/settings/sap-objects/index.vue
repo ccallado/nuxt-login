@@ -10,13 +10,6 @@
           CRUD estructural del maestro de autorizaciones y asignación directa de campos relacionales.
         </p>
       </div>
-      <UButton
-        to="/admin/settings/roles"
-        color="neutral"
-        variant="ghost"
-        icon="i-lucide-arrow-left"
-        label="Volver a Roles"
-      />
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -33,7 +26,7 @@
             color="primary"
             icon="i-lucide-plus"
             label="Nuevo Objeto Superior"
-            @click="initNewObjectForm"
+            @click="openCreateObjectModal"
           />
         </div>
 
@@ -89,31 +82,34 @@
                 variant="ghost"
                 icon="i-lucide-trash"
                 size="sm"
-                @click="onDeleteObject(row.original.objectName)"
+                :loading="isDeletingObject && objectPendingDelete === row.original.objectName"
+                :disabled="isDeletingObject"
+                @click="requestDeleteObject(row.original.objectName)"
               />
             </div>
           </template>
         </UTable>
       </div>
 
-      <!-- COLUMNA 3: PANEL DINÁMICO LATERAL (MANTENEDOR INTEGRADO) -->
+      <!-- COLUMNA 3: PANEL DE EDICIÓN -->
       <div class="lg:col-span-1">
-        <div class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl space-y-5 sticky top-6">
-          <!-- Título Dinámico según el estado -->
+        <div
+          v-if="isEditing"
+          class="p-5 border border-gray-200 dark:border-gray-800 bg-white dark:bg-gray-900 rounded-2xl space-y-5 sticky top-6"
+        >
           <div>
             <h3 class="font-bold text-gray-900 dark:text-white flex items-center gap-2">
               <UIcon
-                :name="isEditing ? 'i-lucide-pencil' : 'i-lucide-circle-plus'"
+                name="i-lucide-pencil"
                 class="text-primary"
               />
-              {{ isEditing ? `Gestionar: ${objectForm.objectName}` : 'Registrar Objeto SAP' }}
+              Gestionar: {{ objectForm.objectName }}
             </h3>
             <p class="text-xs text-gray-400 mt-0.5">
-              {{ isEditing ? 'Modifica propiedades y asignación de campos técnicos.' : 'Añade una nueva clase superior a la BD.' }}
+              Modifica las propiedades y los campos técnicos asignados.
             </p>
           </div>
 
-          <!-- BLOQUE A: FORMULARIO DEL OBJETO PADRE -->
           <UForm
             :state="objectForm"
             class="space-y-4"
@@ -126,7 +122,7 @@
               <UInput
                 v-model="objectForm.objectName"
                 placeholder="Ej: S_USER_GRP"
-                :disabled="isEditing"
+                disabled
                 uppercase
               />
             </UFormField>
@@ -146,15 +142,18 @@
               color="primary"
               block
               :loading="isSubmitting"
-              :label="isEditing ? 'Actualizar Encabezado' : 'Guardar en Base de Datos'"
+              label="Actualizar Encabezado"
             />
           </UForm>
 
-          <!-- BLOQUE B: SUB-CRUD DE CAMPOS TÉCNICOS (SOLO EN MODO EDICIÓN) -->
-          <div
-            v-if="isEditing"
-            class="border-t border-gray-100 dark:border-gray-800 pt-4 space-y-4"
-          >
+          <UButton
+            color="neutral"
+            variant="outline"
+            label="Cancelar edición"
+            @click="initNewObjectForm"
+          />
+
+          <div class="border-t border-gray-100 dark:border-gray-800 pt-4 space-y-4">
             <h4 class="text-xs font-bold uppercase tracking-wider text-gray-500">
               Campos Técnicos Asignados
             </h4>
@@ -204,13 +203,129 @@
             </div>
           </div>
         </div>
+
+        <UCard
+          v-else
+          class="sticky top-6"
+        >
+          <div class="flex min-h-40 flex-col items-center justify-center gap-2 text-center">
+            <UIcon
+              name="i-lucide-mouse-pointer-click"
+              class="size-6 text-muted"
+            />
+            <p class="text-sm font-medium">
+              Selecciona un objeto para editarlo
+            </p>
+            <p class="text-xs text-muted">
+              Para registrar uno nuevo, pulsa «Nuevo Objeto Superior».
+            </p>
+          </div>
+        </UCard>
       </div>
     </div>
+
+    <UModal
+      v-model:open="createModalOpen"
+      title="Nuevo objeto superior"
+      description="Registra un objeto de autorización en el catálogo."
+    >
+      <template #body>
+        <UForm
+          :state="newObjectForm"
+          class="space-y-4"
+          @submit="onCreateObject"
+        >
+          <UFormField
+            label="Código Técnico del Objeto"
+            required
+          >
+            <UInput
+              v-model="newObjectForm.objectName"
+              placeholder="Ej: S_USER_GRP"
+              uppercase
+              required
+              autofocus
+            />
+          </UFormField>
+
+          <UFormField
+            label="Descripción del Objeto"
+            required
+          >
+            <UInput
+              v-model="newObjectForm.description"
+              placeholder="Ej: Contabilidad de Sociedades"
+              required
+            />
+          </UFormField>
+
+          <div class="flex justify-end gap-2 pt-2">
+            <UButton
+              type="button"
+              color="neutral"
+              variant="outline"
+              label="Cancelar"
+              :disabled="isCreatingObject"
+              @click="createModalOpen = false"
+            />
+            <UButton
+              type="submit"
+              color="primary"
+              icon="i-lucide-save"
+              label="Guardar objeto"
+              :loading="isCreatingObject"
+            />
+          </div>
+        </UForm>
+      </template>
+    </UModal>
+
+    <UModal
+      v-model:open="deleteModalOpen"
+      title="Eliminar objeto"
+      description="Esta acción también eliminará todas las asignaciones de campos asociadas."
+    >
+      <template #body>
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          ¿Seguro que quieres eliminar el objeto
+          <strong class="font-semibold text-gray-900 dark:text-white">
+            {{ objectPendingDelete }}
+          </strong>?
+        </p>
+        <UAlert
+          class="mt-4"
+          color="error"
+          variant="soft"
+          icon="i-lucide-triangle-alert"
+          title="Se borrarán también sus asignaciones de campos."
+        />
+      </template>
+
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton
+            color="neutral"
+            variant="outline"
+            label="Cancelar"
+            :disabled="isDeletingObject"
+            @click="deleteModalOpen = false"
+          />
+          <UButton
+            color="error"
+            icon="i-lucide-trash"
+            label="Eliminar objeto"
+            :loading="isDeletingObject"
+            :disabled="!objectPendingDelete"
+            @click="onDeleteObject"
+          />
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import type { NuxtError } from '#app'
 
 definePageMeta({
@@ -225,7 +340,18 @@ const toast = useToast()
 const searchQuery = ref('')
 const isEditing = ref(false)
 const isSubmitting = ref(false)
+const createModalOpen = ref(false)
+const isCreatingObject = ref(false)
 const newFieldName = ref('')
+const deleteModalOpen = ref(false)
+const objectPendingDelete = ref<string | null>(null)
+const isDeletingObject = ref(false)
+
+watch(deleteModalOpen, (isOpen) => {
+  if (!isOpen && !isDeletingObject.value) {
+    objectPendingDelete.value = null
+  }
+})
 
 // 1. Cargar la estructura unificada (Padre con sus Arrays Hijos)
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -242,6 +368,18 @@ const columns = [
 const objectForm = reactive({
   objectName: '',
   description: ''
+})
+
+const newObjectForm = reactive({
+  objectName: '',
+  description: ''
+})
+
+watch(createModalOpen, (isOpen) => {
+  if (!isOpen && !isCreatingObject.value) {
+    newObjectForm.objectName = ''
+    newObjectForm.description = ''
+  }
 })
 
 // Buscador reactivo en cliente
@@ -268,6 +406,12 @@ const initNewObjectForm = () => {
   isEditing.value = false
   objectForm.objectName = ''
   objectForm.description = ''
+}
+
+const openCreateObjectModal = () => {
+  newObjectForm.objectName = ''
+  newObjectForm.description = ''
+  createModalOpen.value = true
 }
 
 // Cargar un objeto existente en el panel derecho para edición y manejo de campos
@@ -309,10 +453,47 @@ const onSaveObject = async () => {
   }
 }
 
-// OPERACIÓN 2: Eliminar Objeto Completo (DELETE)
-const onDeleteObject = async (name: string) => {
-  if (!confirm(`¿Eliminar ${name}? Esto borrará en cascada todas sus asignaciones de campos.`)) return
+const onCreateObject = async () => {
+  isCreatingObject.value = true
+  try {
+    await $fetch('/api/admin/sap-objects-master', {
+      method: 'POST',
+      body: { ...newObjectForm, isEditing: false }
+    })
 
+    toast.add({
+      title: 'Objeto creado',
+      description: `El objeto ${newObjectForm.objectName.toUpperCase()} se añadió al catálogo.`,
+      icon: 'i-lucide-check',
+      color: 'success'
+    })
+    createModalOpen.value = false
+    await refresh()
+  } catch (error) {
+    const err = error as NuxtError
+    toast.add({
+      title: 'Error',
+      description: err.statusText || 'No se pudo crear el objeto.',
+      icon: 'i-lucide-x',
+      color: 'error'
+    })
+  } finally {
+    isCreatingObject.value = false
+  }
+}
+
+// OPERACIÓN 2: Eliminar Objeto Completo (DELETE)
+const requestDeleteObject = (name: string) => {
+  if (isDeletingObject.value) return
+  objectPendingDelete.value = name
+  deleteModalOpen.value = true
+}
+
+const onDeleteObject = async () => {
+  const name = objectPendingDelete.value
+  if (!name) return
+
+  isDeletingObject.value = true
   try {
     await $fetch(`/api/admin/sap-objects-master?objectName=${name}`, { method: 'DELETE' })
     toast.add({
@@ -323,7 +504,9 @@ const onDeleteObject = async (name: string) => {
     })
     if (objectForm.objectName === name)
       initNewObjectForm()
-    refresh()
+    await refresh()
+    deleteModalOpen.value = false
+    objectPendingDelete.value = null
   } catch (error) {
     console.log(error)
     toast.add({
@@ -332,6 +515,8 @@ const onDeleteObject = async (name: string) => {
       icon: 'i-lucide-x',
       color: 'error'
     })
+  } finally {
+    isDeletingObject.value = false
   }
 }
 

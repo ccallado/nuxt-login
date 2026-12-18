@@ -10,13 +10,6 @@
           Configura los filtros organizacionales dinámicos que gobernarán los formularios PFCG.
         </p>
       </div>
-      <UButton
-        to="/admin/settings/roles"
-        color="neutral"
-        variant="ghost"
-        icon="i-lucide-arrow-left"
-        label="Volver a Roles"
-      />
     </div>
 
     <div class="grid grid-cols-1 lg:grid-cols-3 gap-6">
@@ -140,7 +133,9 @@
               variant="ghost"
               icon="i-lucide-trash"
               size="sm"
-              @click="onDeleteField(row.original.objectName, row.original.fieldName)"
+              :loading="isDeletingField && fieldPendingDelete?.fieldName === row.original.fieldName && fieldPendingDelete?.objectName === row.original.objectName"
+              :disabled="isDeletingField"
+              @click="requestDeleteField(row.original.objectName, row.original.fieldName)"
             />
             <span
               v-else
@@ -152,11 +147,50 @@
         </UTable>
       </div>
     </div>
+
+    <UModal
+      v-model:open="deleteModalOpen"
+      title="Eliminar campo"
+      description="Se eliminará la asociación del campo con el objeto."
+    >
+      <template #body>
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          ¿Seguro que quieres eliminar el campo
+          <strong class="font-semibold text-gray-900 dark:text-white">
+            {{ fieldPendingDelete?.fieldName }}
+          </strong>
+          del objeto
+          <strong class="font-semibold text-gray-900 dark:text-white">
+            {{ fieldPendingDelete?.objectName }}
+          </strong>?
+        </p>
+      </template>
+
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton
+            color="neutral"
+            variant="outline"
+            label="Cancelar"
+            :disabled="isDeletingField"
+            @click="deleteModalOpen = false"
+          />
+          <UButton
+            color="error"
+            icon="i-lucide-trash"
+            label="Eliminar campo"
+            :loading="isDeletingField"
+            :disabled="!fieldPendingDelete"
+            @click="onDeleteField"
+          />
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>
 
 <script setup lang="ts">
-import { ref, reactive, computed } from 'vue'
+import { ref, reactive, computed, watch } from 'vue'
 import type { NuxtError } from '#app'
 
 definePageMeta({
@@ -170,6 +204,15 @@ definePageMeta({
 const toast = useToast()
 const searchQuery = ref('')
 const isSubmitting = ref(false)
+const deleteModalOpen = ref(false)
+const fieldPendingDelete = ref<{ objectName: string, fieldName: string } | null>(null)
+const isDeletingField = ref(false)
+
+watch(deleteModalOpen, (isOpen) => {
+  if (!isOpen && !isDeletingField.value) {
+    fieldPendingDelete.value = null
+  }
+})
 
 // 1. Consumir de forma paralela los campos y la configuración de objetos maestros
 // eslint-disable-next-line @typescript-eslint/no-explicit-any
@@ -245,12 +288,22 @@ const onCreateField = async () => {
 }
 
 // Eliminar registro compuesto (DELETE)
-const onDeleteField = async (objectName: string, fieldName: string) => {
-  if (!confirm(`¿Estás seguro de que deseas eliminar el campo ${fieldName} del objeto ${objectName}?`)) return
+const requestDeleteField = (objectName: string, fieldName: string) => {
+  if (isDeletingField.value) return
+  fieldPendingDelete.value = { objectName, fieldName }
+  deleteModalOpen.value = true
+}
+
+const onDeleteField = async () => {
+  const field = fieldPendingDelete.value
+  if (!field) return
+
+  isDeletingField.value = true
 
   try {
-    await $fetch(`/api/admin/sap-object-fields?objectName=${objectName}&fieldName=${fieldName}`, {
-      method: 'DELETE'
+    await $fetch('/api/admin/sap-object-fields', {
+      method: 'DELETE',
+      query: { objectName: field.objectName, fieldName: field.fieldName }
     })
 
     toast.add({
@@ -260,7 +313,9 @@ const onDeleteField = async (objectName: string, fieldName: string) => {
       color: 'success'
     })
 
-    refresh()
+    await refresh()
+    deleteModalOpen.value = false
+    fieldPendingDelete.value = null
   } catch (error) {
     const err = error as NuxtError
     console.log(err)
@@ -270,6 +325,8 @@ const onDeleteField = async (objectName: string, fieldName: string) => {
       icon: 'i-lucide-x',
       color: 'error'
     })
+  } finally {
+    isDeletingField.value = false
   }
 }
 </script>

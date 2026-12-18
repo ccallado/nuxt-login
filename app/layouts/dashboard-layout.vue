@@ -21,6 +21,7 @@
         />
 
         <UNavigationMenu
+          :key="`menu-group-0-${collapsed}`"
           :collapsed="collapsed"
           :items="menuItems[0]"
           orientation="vertical"
@@ -33,6 +34,7 @@
         />
 
         <UNavigationMenu
+          :key="`menu-group-1-${collapsed}`"
           :collapsed="collapsed"
           :items="menuItems[1]"
           orientation="vertical"
@@ -55,16 +57,23 @@
 </template>
 
 <script setup lang="ts">
-import { onMounted, onUnmounted, computed, ref } from 'vue'
+import { onMounted, onUnmounted, computed, ref, provide, watch } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
 import { useRoute } from 'vue-router'
 import { useSAPAuth } from '~/composables/useSAPAuth'
 
 const config = useRuntimeConfig()
+// Estado de autenticación reactivo de Nuxt
+const { loggedIn } = useUserSession()
 const totalSesionesVivas = ref<number>()
 
 // Función que consulta el contador rápido
 const fetchSessionsCount = async () => {
+  // Sin sesión no hay contador que mostrar (y la API respondería 401).
+  if (!loggedIn.value) {
+    totalSesionesVivas.value = undefined
+    return
+  }
   try {
     const res = await $fetch<{ total: number }>('/api/admin/sessions-count')
     if (typeof res.total === 'number') {
@@ -78,6 +87,38 @@ const fetchSessionsCount = async () => {
 
 let intervalId: ReturnType<typeof setInterval> | null = null
 let isRefreshingSessions = false
+
+interface CustomNavigationItem extends NavigationMenuItem {
+  objReq?: string
+  actReq?: string
+  varReq?: string
+  badge?: string | number // 👑 CORRECCIÓN 2: Declarar explícitamente el badge en el tipo
+  children?: CustomNavigationItem[]
+}
+
+const route = useRoute()
+const open = ref(false)
+// Estado inicial: leer desde localStorage de forma síncrona para evitar parpadeo al navegar
+const collapsed = ref(
+  typeof window !== 'undefined' && localStorage
+    ? localStorage.getItem('sidebarCollapsed') === 'true'
+    : true
+)
+const { checkAuthority } = useSAPAuth()
+
+// Proporcionamos el estado del sidebar a las páginas hijas
+provide('sidebarCollapsed', collapsed)
+const toggleSidebar = () => {
+  collapsed.value = !collapsed.value
+}
+provide('toggleSidebar', toggleSidebar)
+
+// Persistir cambios de collapsed en localStorage inmediatamente
+watch(collapsed, (newVal) => {
+  if (typeof window !== 'undefined' && localStorage) {
+    localStorage.setItem('sidebarCollapsed', String(newVal))
+  }
+})
 
 onMounted(() => {
   if (intervalId) clearInterval(intervalId)
@@ -98,6 +139,11 @@ onMounted(() => {
   intervalId = setInterval(() => {
     void refreshSessions()
   }, config.public.intervaloTiempoSesiones)
+
+  // Escuchar evento para togglear el sidebar desde las páginas
+  window.addEventListener('toggle-sidebar', () => {
+    collapsed.value = !collapsed.value
+  })
 })
 
 onUnmounted(() => {
@@ -108,28 +154,28 @@ onUnmounted(() => {
       console.log('🧹 [LAYOUT] Temporizador de sesiones destruido.')
     }
   }
+  window.removeEventListener('toggle-sidebar', () => {})
 })
-
-interface CustomNavigationItem extends NavigationMenuItem {
-  objReq?: string
-  actReq?: string
-  varReq?: string
-  badge?: string | number // 👑 CORRECCIÓN 2: Declarar explícitamente el badge en el tipo
-  children?: CustomNavigationItem[]
-}
-
-const route = useRoute()
-const open = ref(false)
-const collapsed = ref(false)
-const { checkAuthority } = useSAPAuth()
-
-// Evitamos reutilizar datos cacheados para obtener siempre la versión más reciente del menú.
-const { data: dbMenuResponse } = await useFetch<CustomNavigationItem[][]>('/api/admin/menu-items', {
+// El servidor ya devuelve solo los elementos visibles para el usuario (o, sin sesión, los que no tienen objeto).
+const { data: dbMenuResponse, refresh: refreshMenu } = await useFetch<CustomNavigationItem[][]>('/api/admin/menu-items', {
   getCachedData: () => undefined
 })
 
-// Inyectamos el estado de autenticación reactivo de Nuxt
-const { loggedIn } = useUserSession()
+// Al iniciar o cerrar sesión cambia lo que se puede ver: recargamos el menú.
+watch(loggedIn, () => {
+  void refreshMenu()
+  void fetchSessionsCount()
+})
+
+// Primera URL de la lista (en orden), buscando también en los submenús. Los hijos ya vienen filtrados por autorización.
+function primeraUrl(items: NavigationMenuItem[]): NavigationMenuItem['to'] {
+  for (const item of items) {
+    if (item.to) return item.to
+    const enHijos = item.children ? primeraUrl(item.children) : undefined
+    if (enHijos) return enHijos
+  }
+  return undefined
+}
 
 // FUNCIÓN RECURSIVA: Filtra en el cliente los accesos no autorizados por SAP (Tu lógica intacta)
 function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
@@ -144,14 +190,10 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
       }
     }
 
-    const hasNoRestrictions = !item.objReq && !item.actReq && !item.varReq
+    // Misma regla que el servidor: sin objeto de autorización se ve siempre, también sin sesión.
+    // Con objeto hace falta la autorización (actividad por defecto 03).
     const orgFilters = item.varReq ? { FIELD: item.varReq } : undefined
-
-    const isAuthorized = hasNoRestrictions || checkAuthority(
-      item.objReq ?? '',
-      item.actReq ?? '',
-      orgFilters
-    )
+    const isAuthorized = !item.objReq || checkAuthority(item.objReq, item.actReq || '03', orgFilters)
 
     // Si el usuario no cumple los perfiles del registro, se remueve de la vista de forma invisible
     if (!isAuthorized) {
@@ -180,6 +222,14 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
     // Procesamos recursivamente también los hijos (children) mapeados de la tabla
     if (item.children) {
       processedItem.children = processMenuItems(item.children)
+
+      // Un padre sin URL lleva al primer hijo (o nieto) autorizado que tenga URL.
+      // Sin type 'trigger', Nuxt UI hace del padre un enlace y deja la flecha para desplegar.
+      const destino = !item.to ? primeraUrl(processedItem.children) : undefined
+      if (destino) {
+        processedItem.to = destino
+        delete processedItem.type
+      }
     }
 
     return [processedItem]

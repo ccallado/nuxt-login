@@ -2,25 +2,19 @@
 import { ref, computed, watch, nextTick, onMounted, onBeforeUnmount } from 'vue'
 
 const props = defineProps<{
-  modelValue: { id: number; email: string } | null
-  items: { id: number; email: string }[]
+  modelValue: { id: number, email: string } | null
+  items: { id: number, email: string }[]
   placeholder?: string
 }>()
 
 const emit = defineEmits<{
-  (e: 'update:modelValue', value: { id: number; email: string } | null): void
+  (e: 'update:modelValue', value: { id: number, email: string } | null): void
 }>()
 
 const isOpen = ref(false)
 const searchQuery = ref('')
 const inputRef = ref<HTMLInputElement | null>(null)
 const dropdownRef = ref<HTMLDivElement | null>(null)
-
-// Computed para mostrar el email en el input
-const displayEmail = computed(() => {
-  // console.log('displayEmail:', displayEmail.value)
-  return props.modelValue?.email || ''
-})
 
 // Filtrar items según búsqueda
 const filteredItems = computed(() => {
@@ -30,7 +24,7 @@ const filteredItems = computed(() => {
 })
 
 // Seleccionar un usuario
-function selectUser(user: { id: number; email: string }) {
+function selectUser(user: { id: number, email: string }) {
   // console.log('✅ UserSelect seleccionó:', user)
   emit('update:modelValue', user)
   searchQuery.value = ''
@@ -55,10 +49,10 @@ function toggleDropdown() {
 function handleClickOutside(event: MouseEvent) {
   const target = event.target as HTMLElement
   if (
-    dropdownRef.value &&
-    !dropdownRef.value.contains(target) &&
-    inputRef.value &&
-    !inputRef.value.contains(target)
+    dropdownRef.value
+    && !dropdownRef.value.contains(target)
+    && inputRef.value
+    && !inputRef.value.contains(target)
   ) {
     isOpen.value = false
   }
@@ -81,7 +75,10 @@ watch(() => props.modelValue, (newVal) => {
 </script>
 
 <template>
-  <div class="relative w-full" ref="dropdownRef">
+  <div
+    ref="dropdownRef"
+    class="relative w-full"
+  >
     <!-- Input con el email mostrado -->
     <div class="relative">
       <input
@@ -96,17 +93,23 @@ watch(() => props.modelValue, (newVal) => {
       <!-- Botón para limpiar o icono de flecha -->
       <button
         v-if="modelValue"
-        @click.stop="clearSelection"
         class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 dark:text-gray-500 dark:hover:text-gray-300"
+        @click.stop="clearSelection"
       >
-        <UIcon name="i-lucide-x" class="w-5 h-5" />
+        <UIcon
+          name="i-lucide-x"
+          class="w-5 h-5"
+        />
       </button>
       <button
         v-else
-        @click.stop="toggleDropdown"
         class="absolute right-2 top-1/2 -translate-y-1/2 text-gray-400"
+        @click.stop="toggleDropdown"
       >
-        <UIcon name="i-lucide-chevron-down" class="w-5 h-5" />
+        <UIcon
+          name="i-lucide-chevron-down"
+          class="w-5 h-5"
+        />
       </button>
     </div>
 
@@ -115,14 +118,17 @@ watch(() => props.modelValue, (newVal) => {
       v-if="isOpen"
       class="absolute z-50 w-full mt-1 bg-white dark:bg-gray-900 border border-gray-200 dark:border-gray-700 rounded-lg shadow-lg max-h-60 overflow-y-auto"
     >
-      <div v-if="filteredItems.length === 0" class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400">
+      <div
+        v-if="filteredItems.length === 0"
+        class="px-3 py-2 text-sm text-gray-500 dark:text-gray-400"
+      >
         No se encontraron usuarios
       </div>
       <button
         v-for="item in filteredItems"
         :key="item.id"
-        @click="selectUser(item)"
         class="w-full text-left px-3 py-2 text-sm hover:bg-gray-100 dark:hover:bg-gray-800 transition-colors truncate"
+        @click="selectUser(item)"
       >
         {{ item.email }}
       </button>

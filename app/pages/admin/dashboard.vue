@@ -10,27 +10,22 @@ definePageMeta({
 const { user, clear: clearSession } = useUserSession()
 
 async function logout() {
-  // console.log('Usuario actual en sesión:', user.value)
+  const sessionId = user.value?.sessionId
 
-  // 👑 CORRECCIÓN: 'sessionId' se encuentra en la raíz de 'session.value', no en 'user.value'
-  // Usamos un respaldo alternativo por seguridad en caso de que varíe tu interfaz
-  // eslint-disable-next-line @typescript-eslint/no-explicit-any
-  const sessionId = user.value?.sessionId || (user.value as any)?.sessionId || (user.value as any)?.sessionId
-
-  if (sessionId) {
-    try {
-      // Notificamos a la API de PostgreSQL para revocar la sesión activa antes de borrar la cookie
+  try {
+    // Revocamos la sesión en PostgreSQL antes de borrar la cookie
+    if (sessionId) {
       await $fetch('/api/auth/sessions', {
         method: 'DELETE',
         body: { targetSessionId: sessionId }
       })
-      // console.log(`Sesión ${sessionId} eliminada de Postgres exitosamente.`)
-      await clearSession()
-    } catch (error) {
-      console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
-    } finally {
-      await navigateTo('/', { replace: true })
     }
+  } catch (error) {
+    console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
+  } finally {
+    // La cookie se borra siempre, aunque falle la llamada anterior
+    await clearSession()
+    await navigateTo('/', { replace: true })
   }
 }
 </script>

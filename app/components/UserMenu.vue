@@ -1,5 +1,6 @@
 <script setup lang="ts">
 import type { DropdownMenuItem } from '@nuxt/ui'
+
 defineProps<{
   collapsed?: boolean
 }>()
@@ -11,7 +12,7 @@ const colors = ['red', 'orange', 'amber', 'yellow', 'lime', 'green', 'emerald', 
 const neutrals = ['slate', 'gray', 'zinc', 'neutral', 'stone']
 
 // Nos traemos la sesión del usuario
-const { session, user, clear: clearSession } = useUserSession()
+const { user, clear: clearSession } = useUserSession()
 
 const usuario = computed(() => ({
   name: user?.value?.nombre || '',
@@ -23,7 +24,7 @@ const usuario = computed(() => ({
 
 const items = computed<DropdownMenuItem[][]>(() => ([[{
   type: 'label',
-  label: usuario.value.name,
+  label: usuario.value.name
   // avatar: usuario.value.avatar
 }], [{
   label: 'Profile',
@@ -154,20 +155,20 @@ const items = computed<DropdownMenuItem[][]>(() => ([[{
   onSelect: async () => {
     const sessionId = user.value?.sessionId
 
-    if (sessionId) {
-      try {
-        // Notificamos a la API de PostgreSQL para revocar la sesión activa antes de borrar la cookie
+    try {
+      // Revocamos la sesión en PostgreSQL antes de borrar la cookie
+      if (sessionId) {
         await $fetch('/api/auth/sessions', {
           method: 'DELETE',
           body: { targetSessionId: sessionId }
         })
-        // console.log(`Sesión ${sessionId} eliminada de Postgres exitosamente.`)
-        await clearSession()
-      } catch (error) {
-        console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
-      } finally {
-        await navigateTo('/', { replace: true })
       }
+    } catch (error) {
+      console.warn('Aviso durante el cierre de sesión (omitido para asegurar la salida):', error)
+    } finally {
+      // La cookie se borra siempre, aunque falle la llamada anterior
+      await clearSession()
+      await navigateTo('/', { replace: true })
     }
   }
 }]]))

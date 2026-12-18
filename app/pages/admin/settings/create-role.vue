@@ -21,14 +21,6 @@
         >
           Objetos Dinámicos
         </UBadge>
-
-        <UButton
-          to="/admin/settings/roles"
-          color="neutral"
-          variant="ghost"
-          icon="i-lucide-arrow-left"
-          label="Volver a Roles"
-        />
       </div>
     </div>
 

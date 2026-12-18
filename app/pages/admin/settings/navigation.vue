@@ -36,8 +36,42 @@ definePageMeta({
 
 const toast = useToast()
 const { data: menuItems, pending, error, refresh } = await useFetch<NavigationMenuRecord[]>('/api/admin/navigation-menu')
+// Objetos de autorización del catálogo (sap_objects_master) para el desplegable "Objeto".
+const { data: objetosSap } = await useFetch<{ objectName: string }[]>('/api/admin/sap-objects-master', {
+  default: () => []
+})
+const objetosSapItems = computed(() => {
+  const nombres = new Set((objetosSap.value ?? []).map(o => o.objectName))
+  // Si el elemento guarda un objeto que ya no está en el catálogo, lo mantenemos visible.
+  if (form.objReq) nombres.add(form.objReq)
+  return [...nombres].sort()
+})
+// Actividades (ACTVT) para el desplegable "Actividad".
+const ACTIVIDADES = [
+  { value: '01', label: '01 · Crear' },
+  { value: '02', label: '02 · Modificar' },
+  { value: '03', label: '03 · Visualizar' },
+  { value: '04', label: '04 · Borrar' },
+  { value: '*', label: '* · Todas' }
+]
+const actividadesItems = computed(() => {
+  // Si el elemento guarda una actividad distinta, la mantenemos visible.
+  if (form.actReq && !ACTIVIDADES.some(a => a.value === form.actReq)) {
+    return [...ACTIVIDADES, { value: form.actReq, label: form.actReq }]
+  }
+  return ACTIVIDADES
+})
 const editingId = ref<number | null>(null)
 const saving = ref(false)
+const deleteModalOpen = ref(false)
+const itemPendingDelete = ref<NavigationMenuRecord | null>(null)
+const isDeletingItem = ref(false)
+
+watch(deleteModalOpen, (isOpen) => {
+  if (!isOpen && !isDeletingItem.value) {
+    itemPendingDelete.value = null
+  }
+})
 
 const blankForm = (): NavigationMenuForm => ({
   etiqueta: '',
@@ -79,8 +113,48 @@ const parentOptions = computed(() => {
   ]
 })
 
-const sortedItems = computed(() => [...(menuItems.value ?? [])]
-  .sort((a, b) => a.displayOrder - b.displayOrder || a.id - b.id))
+const sortedItems = computed(() => {
+  const items = menuItems.value ?? []
+  const byId = new Map(items.map(item => [item.id, item]))
+  const children = new Map<number, NavigationMenuRecord[]>()
+
+  for (const item of items) {
+    children.set(item.id, [])
+  }
+
+  const roots: NavigationMenuRecord[] = []
+  for (const item of items) {
+    const parentId = item.parentId ?? null
+    if (parentId !== null && byId.has(parentId)) {
+      children.get(parentId)!.push(item)
+    } else {
+      roots.push(item)
+    }
+  }
+
+  const sortFn = (a: NavigationMenuRecord, b: NavigationMenuRecord) =>
+    Number(a.displayOrder ?? 0) - Number(b.displayOrder ?? 0) || a.id - b.id
+
+  roots.sort(sortFn)
+  for (const kids of children.values()) {
+    kids.sort(sortFn)
+  }
+
+  const result: (NavigationMenuRecord & { level: number })[] = []
+  function append(node: NavigationMenuRecord, level = 0) {
+    result.push({ ...node, level })
+    const kids = children.get(node.id) || []
+    for (const kid of kids) {
+      append(kid, level + 1)
+    }
+  }
+
+  for (const root of roots) {
+    append(root)
+  }
+
+  return result
+})
 
 const parentLabels = computed(() => new Map(
   (menuItems.value ?? []).map(item => [item.id, item.etiqueta])
@@ -123,8 +197,8 @@ async function saveItem() {
     ...form,
     icon: form.icon.trim(),
     direccion: form.direccion.trim(),
-    objReq: form.objReq.trim(),
-    actReq: form.actReq.trim(),
+    objReq: (form.objReq ?? '').trim(),
+    actReq: (form.actReq ?? '').trim(),
     varReq: form.varReq.trim()
   }
 
@@ -159,9 +233,17 @@ async function saveItem() {
   }
 }
 
-async function deleteItem(item: NavigationMenuRecord) {
-  if (!window.confirm(`¿Eliminar "${item.etiqueta}" del menú?`)) return
+function requestDeleteItem(item: NavigationMenuRecord) {
+  if (isDeletingItem.value) return
+  itemPendingDelete.value = item
+  deleteModalOpen.value = true
+}
 
+async function deleteItem() {
+  const item = itemPendingDelete.value
+  if (!item) return
+
+  isDeletingItem.value = true
   try {
     await $fetch('/api/admin/navigation-menu', {
       method: 'DELETE',
@@ -175,6 +257,8 @@ async function deleteItem(item: NavigationMenuRecord) {
     })
     if (editingId.value === item.id) resetForm()
     await Promise.all([refresh(), refreshNuxtData()])
+    deleteModalOpen.value = false
+    itemPendingDelete.value = null
   } catch (deleteError) {
     console.error('Error al eliminar un elemento del menú:', deleteError)
     toast.add({
@@ -183,6 +267,8 @@ async function deleteItem(item: NavigationMenuRecord) {
       icon: 'i-lucide-x',
       color: 'error'
     })
+  } finally {
+    isDeletingItem.value = false
   }
 }
 
@@ -289,17 +375,28 @@ function retryLoad() {
 
         <div class="grid gap-4 sm:grid-cols-3">
           <UFormField label="Objeto">
-            <UInput
+            <USelectMenu
               v-model="form.objReq"
-              placeholder="ADMIN"
+              :items="objetosSapItems"
+              placeholder="Sin restricción"
+              icon="i-lucide-shield-check"
+              searchable
+              search-placeholder="Buscar objeto..."
+              clear
               class="w-full"
+              @clear="form.objReq = ''"
             />
           </UFormField>
           <UFormField label="Actividad">
-            <UInput
+            <USelectMenu
               v-model="form.actReq"
-              placeholder="01"
+              :items="actividadesItems"
+              value-key="value"
+              placeholder="Sin restricción"
+              icon="i-lucide-key-round"
+              clear
               class="w-full"
+              @clear="form.actReq = ''"
             />
           </UFormField>
           <UFormField label="Filtro organizativo">
@@ -370,6 +467,8 @@ function retryLoad() {
           v-for="item in sortedItems"
           :key="item.id"
           class="flex flex-wrap items-center justify-between gap-3 py-3"
+          :class="item.level > 0 ? 'pl-8 border-l-2 border-gray-200 dark:border-gray-800' : 'bg-gray-50 dark:bg-gray-800/50'"
+          :style="{ paddingLeft: (item.level || 0) * 16 + 'px' }"
         >
           <div class="flex min-w-0 items-center gap-3">
             <UIcon
@@ -411,11 +510,48 @@ function retryLoad() {
               color="error"
               variant="ghost"
               aria-label="Eliminar elemento"
-              @click="deleteItem(item)"
+              :loading="isDeletingItem && itemPendingDelete?.id === item.id"
+              :disabled="isDeletingItem"
+              @click="requestDeleteItem(item)"
             />
           </div>
         </div>
       </div>
     </UCard>
+
+    <UModal
+      v-model:open="deleteModalOpen"
+      title="Eliminar elemento del menú"
+      description="El elemento se eliminará de la navegación."
+    >
+      <template #body>
+        <p class="text-sm text-gray-600 dark:text-gray-300">
+          ¿Seguro que quieres eliminar
+          <strong class="font-semibold text-gray-900 dark:text-white">
+            {{ itemPendingDelete?.etiqueta }}
+          </strong>?
+        </p>
+      </template>
+
+      <template #footer>
+        <div class="flex w-full justify-end gap-2">
+          <UButton
+            color="neutral"
+            variant="outline"
+            label="Cancelar"
+            :disabled="isDeletingItem"
+            @click="deleteModalOpen = false"
+          />
+          <UButton
+            color="error"
+            icon="i-lucide-trash"
+            label="Eliminar elemento"
+            :loading="isDeletingItem"
+            :disabled="!itemPendingDelete"
+            @click="deleteItem"
+          />
+        </div>
+      </template>
+    </UModal>
   </div>
 </template>

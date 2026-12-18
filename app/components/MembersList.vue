@@ -2,11 +2,9 @@
 import type { DropdownMenuItem } from '@nuxt/ui'
 import type { Member } from '~/types'
 
-const props = defineProps<{
+defineProps<{
   members: Member[]
 }>()
-
-// console.log(props.members)
 
 const items = [{
   label: 'Edit member',

@@ -10,7 +10,7 @@ definePageMeta({
   middleware: ['authenticated'],
   layout: 'dashboard-layout',
   autobj: ['USUARIO'],
-  autact: ['01'],
+  autact: ['03'],
   autvar: {}
 })
 
