@@ -29,8 +29,8 @@ COPY --from=builder /app/.output ./.output
 COPY --from=builder /app/server/db/migrations/postgresql ./server/db/migrations/postgresql
 COPY --from=builder /app/server/db/seeds ./server/db/seeds
 
-ARG POSTGRES_URL
-ENV POSTGRES_URL=$POSTGRES_URL
+# POSTGRES_URL y el resto de secretos llegan al arrancar el contenedor (docker-compose),
+# no se guardan en la imagen.
 ENV NODE_ENV=production
 ENV HOST=0.0.0.0
 ENV PORT=3001

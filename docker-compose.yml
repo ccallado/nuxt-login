@@ -23,8 +23,6 @@ services:
   web:
     build:
       context: .
-      args:
-        POSTGRES_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
     container_name: nuxt_web
     restart: unless-stopped
     ports:

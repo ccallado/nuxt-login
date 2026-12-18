@@ -1,0 +1,16 @@
+# Lo que no debe llegar al build de la imagen.
+# Los secretos (.env) se pasan al contenedor al arrancar (docker-compose: env_file y environment),
+# nunca al compilar: Nuxt escribe en .output los valores de process.env que lee nuxt.config.ts.
+.env
+.env.*
+!.env.example
+.git
+.github
+.idea
+.vscode
+node_modules
+.nuxt
+.output
+.data
+tests
+*.log

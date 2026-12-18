@@ -43,11 +43,24 @@ CI (`.github/workflows/ci.yml`) ejecuta lint, typecheck y tests en cada push.
 | `NUXT_SESSION_PASSWORD` | Clave de cifrado de la cookie de sesión (mínimo 32 caracteres) |
 | `NUXT_SESSION_NAME` | Nombre de la cookie de sesión |
 | `NUXT_SECRET_JWT_KEY` | Firma de los enlaces de verificación de correo y de recuperación de contraseña |
-| `APP_URL` | URL pública, usada en los enlaces de los correos |
+| `NUXT_PUBLIC_APP_URL` | URL pública de los enlaces de los correos. Si falta, se usa la de la petición. `APP_URL` solo se lee al compilar |
 | `NUXT_NODEMAILER_HOST`, `_PORT`, `_AUTH_USER`, `_AUTH_PASS` | Servidor SMTP |
 | `NUXT_OAUTH_GITHUB_CLIENT_ID` / `_SECRET`, `NUXT_OAUTH_GOOGLE_CLIENT_ID` / `_SECRET` | Inicio de sesión con GitHub y Google |
 | `NUXT_PUBLIC_INTERVALO_TIEMPO_SESIONES` | Cada cuántos ms el cliente comprueba la sesión (por defecto 20000) |
 | `NUXT_PUBLIC_INTERVALO_SESIONES_INACTIVAS` | Tiempo tras el que una sesión inactiva se cierra (por defecto `30 minutes`) |
+
+### Docker
+
+```bash
+docker compose up -d --build   # PostgreSQL (db) y la aplicación (web) en http://localhost:3001
+```
+
+- Los secretos **no van en la imagen**:
+  - `.dockerignore` deja fuera el `.env`.
+  - `docker-compose.yml` pasa las variables al arrancar el contenedor, con `env_file` y `environment`.
+- Nunca pases secretos con `--build-arg`, porque quedan guardados en la imagen.
+- `hub.db.driver` está fijado a `postgres-js` en `nuxt.config.ts`. Sin él, al compilar sin `POSTGRES_URL` NuxtHub usaría PGlite.
+- Al arrancar, el contenedor aplica las migraciones y carga los datos iniciales (`server/plugins/migrations.ts`).
 
 ---
 

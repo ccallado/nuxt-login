@@ -47,6 +47,9 @@ export default defineNuxtConfig({
   hub: {
     db: {
       dialect: 'postgresql',
+      // Driver fijo: sin él, NuxtHub usa PGlite si al compilar no hay POSTGRES_URL (build de Docker,
+      // que no recibe el .env). Con postgres-js y sin URL, el servidor la lee al arrancar.
+      driver: 'postgres-js',
       // connection.url intentionally NOT set: @nuxthub/core would bake the
       // build-time value into @nuxthub/db/db.mjs as a hardcoded string
       // (localhost:5432 from .env during Docker build). Omitting it makes
