@@ -1,0 +1,3 @@
+"id_cliente","titular_1","titular_2","regimen_titularidad","reparto_fiscal","fecha_corte","capital_aportado_hist","capital_vivo_hoy","interes_bruto_2026","retencion_2026","impuesto_pendiente_2026","neto_estimado_2026","estado_informe","created_at","updated_at"
+"CLI-001","Titular Demo Uno","Titular Demo Dos","Conjunta","50/50","2026-11-14","133000.00","99677.75","15901.67","3099.36","0.00","12802.31","Borrador - Revisar rescate EDB","2026-11-21 16:27:23.847267","2026-11-21 16:27:23.847267"
+"CLI-002","yo mismo","tu mismo","Conjunta","75/25","2026-11-25","200000.00","150000.00","20000.00","4000.00","0.00","21000.00","Estadillo","2026-11-25 11:47:55.986657","2026-11-25 11:47:55.986657"
