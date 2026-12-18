@@ -61,7 +61,7 @@ async function onSubmit(payload: FormSubmitEvent<LoginSchemaType>) {
     loading.value = true
     serverError.value = undefined
 
-    const response = await $fetch('/api/user/login', {
+    await $fetch('/api/user/login', {
       method: 'POST',
       body: {
         email: payload.data.email,
@@ -69,7 +69,6 @@ async function onSubmit(payload: FormSubmitEvent<LoginSchemaType>) {
       }
     })
     await refreshSession()
-    // console.log(response)
     toast.add({ title: 'Success', description: 'Login successful' })
     await refreshSession()
     await navigateTo('/')

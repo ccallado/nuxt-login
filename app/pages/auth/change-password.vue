@@ -1,45 +1,33 @@
 <script setup lang="ts">
-import type { FormError, FormSubmitEvent } from '@nuxt/ui'
+import type { FormSubmitEvent } from '@nuxt/ui'
 import { newpasswordSchema } from '#shared/zod/new-password.schema'
 import type { NewpasswordSchemaType } from '#shared/zod/new-password.schema'
 import type { NuxtError } from '#app'
 
 definePageMeta({
+  // Página pública: se llega desde el enlace del correo, sin sesión iniciada.
   middleware: ['authenticated'],
-  layout: 'dashboard-layout',
-  autobj: ['USUARIO'],
-  autact: ['01'],
-  autvar: {}
+  layout: 'default-layout'
 })
 
 const toast = useToast()
 const route = useRoute()
-const token = route.query.token
+const token = typeof route.query.token === 'string' ? route.query.token : ''
 const loading = ref(false)
 
 const password = reactive<Partial<NewpasswordSchemaType>>({
-  userId: 0,
+  token,
   new1: '',
   new2: ''
 })
 
-try {
-  const { data, error } = await useFetch('/api/user/verify-token', {
-    method: 'POST',
-    body: { token }
-  })
-  if (!data.value) throw createError({ statusCode: 400, message: 'Token inválido o expirado' })
-  password.userId = data.value.userId
-} catch (error) {
-  const err = error as NuxtError
-  throw createError({
-    statusCode: 400,
-    message: err.statusText
-  })
-}
+// Comprobamos el enlace antes de mostrar el formulario; el servidor lo vuelve a validar al guardar.
+const { error: tokenError } = await useFetch('/api/user/verify-token', {
+  method: 'POST',
+  body: { token }
+})
 
-if (password.userId === 0) {
-  // mostrar error o redirigir
+if (!token || tokenError.value) {
   throw createError({
     statusCode: 400,
     message: 'Token inválido o expirado'
@@ -88,15 +76,6 @@ async function onSubmit(event: FormSubmitEvent<NewpasswordSchemaType>) {
         class="flex flex-col gap-4 max-w-xs"
         @submit="onSubmit"
       >
-        <UFormField name="userId">
-          <UInput
-            v-model="password.userId"
-            type="hidden"
-            placeholder="Id del usuario"
-            class="w-full"
-          />
-        </UFormField>
-
         <UFormField name="new1">
           <UInput
             v-model="password.new1"

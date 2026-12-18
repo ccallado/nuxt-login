@@ -4,11 +4,9 @@ import type { ForgotPasswordSchemaType } from '#shared/zod/forgot-password.schem
 import type { NuxtError } from '#app'
 
 definePageMeta({
+  // Página pública: el usuario no tiene sesión porque ha olvidado la contraseña.
   middleware: ['authenticated'],
-  layout: 'dashboard-layout',
-  autobj: ['USUARIO'],
-  autact: ['01'],
-  autvar: {}
+  layout: 'default-layout'
 })
 
 const toast = useToast()

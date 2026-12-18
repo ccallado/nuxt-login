@@ -1,4 +1,4 @@
-import z from 'zod';
+import z from 'zod'
 
 // export const passwordSchema = z.object({
 //   current: z.string()
@@ -14,14 +14,14 @@ import z from 'zod';
 // })
 
 export const newpasswordSchema = z.object({
-  userId: z.number('El Id es numérico'),
+  token: z.string('Falta el token').min(1, 'Falta el token'),
   new1: z.string('Se necesita un string')
     .trim()
     .min(6, 'Must be at least 6 characters'),
   new2: z.string('Se necesita un string')
     .trim()
     .min(6, 'Must be at least 6 characters')
-}).refine((data) => data.new1 === data.new2, {
+}).refine(data => data.new1 === data.new2, {
   message: 'Las contraseñas no coinciden',
   path: ['new2'] // Apunta el error al campo de confirmación
 })

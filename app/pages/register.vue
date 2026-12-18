@@ -9,8 +9,6 @@ definePageMeta({
   layout: 'default-layout'
 })
 
-const { fetch: refreshSession } = useUserSession()
-
 const toast = useToast()
 const loading = ref(false)
 
@@ -58,7 +56,7 @@ const providers = [{
 async function onSubmit(payload: FormSubmitEvent<LoginSchemaConfType>) {
   try {
     loading.value = true
-    const response = await $fetch('/api/user/register', {
+    await $fetch('/api/user/register', {
       method: 'POST',
       body: {
         email: payload.data.email,

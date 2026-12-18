@@ -70,31 +70,27 @@ export default defineOAuthGoogleEventHandler({
 
       try {
         // URL de reset
-        const url = getRequestURL(event)
-        const resetUrl = `${url.origin}/auth/verifica-email?token=${token}`
+        const resetUrl = `${appBaseUrl(event)}/auth/verifica-email?token=${token}`
 
-        await $fetch('/api/send-mail-ethereal', {
-          method: 'POST',
-          body: {
-            to: userEmail,
-            subject: 'Verificación de email web mia',
-            html: `
-              <div style="font-family: Arial, sans-serif; max-width 600px; margin: 0 auto;">
-                <h2>Verificación de email</h2>
-                <p>Te has dado de alta en la web mia. Pulsa el enlace para verificar el correo:</p>
-                <div style="text-align: center; martin: 30px 0;">
-                  <a href=${resetUrl}" style="background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">
-                  Verificar Email
-                  </a>
-                </div>
-                <p><strong>Este enlace expira en 15 minutos.</strong></p>
-                <p>Si tu no lo has solicitado, por favor ignora este correo</p>
-                <hr>
-                <p style="color: #666; font-size: 12px;">
-                  Si el botón no funciona, copia y pega este enlace: ${resetUrl}
-                </p>
-              </div>`
-          }
+        await sendMail(event, {
+          to: userEmail,
+          subject: 'Verificación de email web mia',
+          html: `
+            <div style="font-family: Arial, sans-serif; max-width 600px; margin: 0 auto;">
+              <h2>Verificación de email</h2>
+              <p>Te has dado de alta en la web mia. Pulsa el enlace para verificar el correo:</p>
+              <div style="text-align: center; martin: 30px 0;">
+                <a href="${resetUrl}" style="background-color: #007bff; color: white; padding: 12px 24px; text-decoration: none; border-radius: 5px; display: inline-block;">
+                Verificar Email
+                </a>
+              </div>
+              <p><strong>Este enlace expira en 15 minutos.</strong></p>
+              <p>Si tu no lo has solicitado, por favor ignora este correo</p>
+              <hr>
+              <p style="color: #666; font-size: 12px;">
+                Si el botón no funciona, copia y pega este enlace: ${resetUrl}
+              </p>
+            </div>`
         })
         throw createError({
           statusCode: 404,
