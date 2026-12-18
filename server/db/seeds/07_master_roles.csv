@@ -1,0 +1,6 @@
+"name","description","authorizations"
+"Z_ADMIN","Administración","[{""object"":""ADMIN"",""fields"":{""ACTVT"":[""*""],""ROLES"":[""*""],""USUARIOS"":[""*""]}},{""object"":""USUARIO"",""fields"":{""ACTVT"":[""01"",""03""]}},{""object"":""PROPIEDADES"",""fields"":{""ACTVT"":[""01""]}},{""object"":""CLIENTE"",""fields"":{""ACTVT"":[""01""]}}]"
+"Z_CLIENTE","Clientes","[{""object"":""CLIENTE"",""fields"":{""ACTVT"":[""01""]}}]"
+"Z_NUEVO","nuevo","[{""object"":""USUARIO"",""fields"":{""ACTVT"":[""03""]}}]"
+"Z_PROPIEDADES","Propiedades","[{""object"":""PROPIEDADES"",""fields"":{""ACTVT"":[""01""]}}]"
+"Z_USER","Usuario","[{""object"":""USUARIO"",""fields"":{""ACTVT"":[""01""]}}]"

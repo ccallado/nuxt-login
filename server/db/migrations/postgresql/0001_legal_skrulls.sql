@@ -1,1 +1,0 @@
-ALTER TABLE "users" ADD COLUMN "nombre" text NOT NULL;
