@@ -166,3 +166,45 @@ export async function getTableColumns(tableName: string): Promise<{ columns: Map
     primaryKey: pkRows.length === 1 && pkRows[0] ? pkRows[0].column_name : null
   }
 }
+
+export interface ForeignKeyInfo {
+  /** Tabla y columna a las que apunta. */
+  table: string
+  column: string
+  /** Columna de la tabla referenciada que se muestra en los desplegables (comentario de la columna, o la propia columna). */
+  displayField: string
+}
+
+/** Claves foráneas de una tabla: columna → tabla, columna destino y campo a mostrar. */
+export async function getForeignKeys(tableName: string): Promise<Record<string, ForeignKeyInfo>> {
+  const rows = await db.execute(sql`
+    SELECT
+      kcu.column_name,
+      ccu.table_name AS foreign_table_name,
+      ccu.column_name AS foreign_column_name,
+      pg_catalog.col_description(format('%I', ccu.table_name)::regclass, attr.attnum) AS display_field
+    FROM information_schema.table_constraints AS tc
+    JOIN information_schema.key_column_usage AS kcu
+      ON tc.constraint_name = kcu.constraint_name AND tc.table_schema = kcu.table_schema
+    JOIN information_schema.constraint_column_usage AS ccu
+      ON tc.constraint_name = ccu.constraint_name AND tc.table_schema = ccu.table_schema
+    LEFT JOIN pg_catalog.pg_attribute AS attr
+      ON attr.attrelid = format('%I', ccu.table_name)::regclass
+      AND attr.attname = ccu.column_name
+      AND NOT attr.attisdropped
+    WHERE tc.constraint_type = 'FOREIGN KEY'
+      AND tc.table_schema = 'public'
+      AND tc.table_name = ${tableName}
+  `) as unknown as { column_name: string, foreign_table_name: string, foreign_column_name: string, display_field: string | null }[]
+
+  const foreignKeys: Record<string, ForeignKeyInfo> = {}
+  for (const row of rows) {
+    if (!row.foreign_table_name || !row.foreign_column_name) continue
+    foreignKeys[row.column_name] = {
+      table: row.foreign_table_name,
+      column: row.foreign_column_name,
+      displayField: row.display_field?.trim() || row.foreign_column_name
+    }
+  }
+  return foreignKeys
+}

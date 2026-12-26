@@ -21,6 +21,8 @@ const props = defineProps<{
   selectedColumnIds: string[]
   userFields: string[]
   users: Array<{ id: number, email: string }>
+  /** Columnas clave foránea: valor guardado → texto del registro relacionado. */
+  fkLabels?: Record<string, Record<string, string>>
 }>()
 
 const emit = defineEmits<{
@@ -54,6 +56,9 @@ function getCellValue(row: TableRow, columnKey: string) {
     ? (snakeValues as Record<string, unknown>)[columnKey]
     : undefined
   const value = row[columnKey] ?? camelValue ?? snakeValue
+
+  const fkLabel = value === null || value === undefined ? undefined : props.fkLabels?.[columnKey]?.[String(value)]
+  if (fkLabel !== undefined) return fkLabel
 
   if (
     value === null

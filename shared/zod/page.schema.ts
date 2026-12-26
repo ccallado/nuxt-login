@@ -1,4 +1,10 @@
 import { z } from 'zod'
+import { FORM_BUTTON_ACTIONS, isValidMacroTarget, type FormButtonAction } from '../utils/form-macros'
+import { FK_MAX_DISPLAY_FIELDS, FK_MAX_SEPARATOR_LENGTH } from '../utils/fk-display'
+import {
+  BUTTON_VARIANTS, COLUMN_CHILD_TYPES, COLUMN_LAYOUTS, CONTENT_BLOCK_TYPES, HEADING_LEVELS, TEXT_ALIGNS,
+  isSafeImageUrl, isSafeLink, normalizeImageUrl
+} from '../utils/page-blocks'
 
 export type Page = z.infer<typeof createPageSchema>
 
@@ -25,8 +31,40 @@ const blockTypeSchema = z.enum([
   'stat-cards',
   'sap-logs',
   'code-viewer',
-  'dynamic-table'
+  'dynamic-table',
+  // Contenido web (shared/utils/page-blocks.ts) y columnas
+  ...CONTENT_BLOCK_TYPES,
+  'columns'
 ])
+
+// Enlaces e imágenes de los bloques de contenido: rutas internas, anclas o http(s); nunca javascript: ni data:
+const linkField = z.string().max(2000).optional().default('')
+  .refine(isSafeLink, 'Enlace no válido: usa una ruta que empiece por /, un ancla #… o una URL http(s).')
+const imageField = z.preprocess(normalizeImageUrl, z.string().max(2000))
+  .refine(isSafeImageUrl, 'Imagen no válida: usa el nombre de un archivo de public (imagen.png) o una URL http(s).')
+
+const linkButtonSchema = z.object({
+  label: z.string().max(120),
+  link: linkField,
+  icon: z.string().max(80).optional().default(''),
+  variant: z.enum(BUTTON_VARIANTS).optional().default('solid')
+})
+
+const slideSchema = z.object({
+  imageUrl: imageField,
+  title: z.string().max(200).optional().default(''),
+  text: z.string().max(2000).optional().default(''),
+  link: linkField
+})
+
+const cardSchema = z.object({
+  icon: z.string().max(80).optional().default(''),
+  title: z.string().max(200).optional().default(''),
+  text: z.string().max(4000).optional().default(''),
+  imageUrl: imageField,
+  link: linkField,
+  linkLabel: z.string().max(120).optional().default('')
+})
 
 const formFieldSchema = z.object({
   id: z.string(),
@@ -35,10 +73,27 @@ const formFieldSchema = z.object({
   required: z.boolean().optional()
 })
 
+// Botón con acción de un formulario (ver shared/utils/form-macros.ts)
+const formButtonSchema = z.object({
+  id: z.string(),
+  label: z.string().min(1, 'El botón necesita un texto.'),
+  icon: z.string().optional(),
+  action: z.enum(Object.keys(FORM_BUTTON_ACTIONS) as [FormButtonAction, ...FormButtonAction[]]),
+  target: z.string().min(1, 'El botón necesita un destino.'),
+  newTab: z.boolean().optional().default(false)
+}).refine(button => isValidMacroTarget(button.action, button.target), {
+  message: 'Destino no válido: una página debe empezar por / y una URL externa por http:// o https://.',
+  path: ['target']
+})
+
 const availableColumnSchema = z.object({
   id: z.string(),
   label: z.string(),
-  visible: z.boolean().optional().default(true)
+  visible: z.boolean().optional().default(true),
+  // Columna clave foránea: qué mostrar del registro relacionado (ver shared/utils/fk-display.ts)
+  fkDisplay: z.union([z.string(), z.array(z.string()).max(FK_MAX_DISPLAY_FIELDS)]).optional(),
+  // Separador entre los campos cuando fkDisplay tiene varios
+  fkSeparator: z.string().max(FK_MAX_SEPARATOR_LENGTH).optional()
 })
 
 const statSchema = z.object({
@@ -65,6 +120,7 @@ const baseBlockSchema = z.object({
   formId: z.string().optional(),
   schemaType: z.string().optional(),
   fields: z.array(formFieldSchema).optional(),
+  buttons: z.array(formButtonSchema).optional().default([]),
 
   // Propiedades opcionales si es Gestión SAP
   tableTitle: z.string().optional(),
@@ -91,7 +147,34 @@ const baseBlockSchema = z.object({
   // Filtrar la tabla dinámica por un parámetro de la URL (query param)
   filterByQueryParam: z.boolean().optional().default(false),
   queryParamField: z.string().optional().default(''),
-  queryParamSource: z.string().optional().default('')
+  queryParamSource: z.string().optional().default(''),
+
+  // Bloques de contenido web (hero, heading, text, image, carousel, cards, buttons, divider)
+  level: z.enum(HEADING_LEVELS).optional(),
+  align: z.enum(TEXT_ALIGNS).optional(),
+  text: z.string().max(20000).optional(),
+  imageUrl: imageField.optional(),
+  alt: z.string().max(300).optional(),
+  caption: z.string().max(500).optional(),
+  autoplay: z.boolean().optional(),
+  slides: z.array(slideSchema).max(30).optional(),
+  items: z.array(cardSchema).max(48).optional(),
+  cardColumns: z.number().int().min(1).max(4).optional(),
+  links: z.array(linkButtonSchema).max(12).optional(),
+
+  // Bloque de columnas: distribución sobre 12 (ver COLUMN_LAYOUTS)
+  layout: z.enum(COLUMN_LAYOUTS.map(item => item.value) as [string, ...string[]]).optional()
+})
+
+// Dentro de una columna: contenido web, tablas dinámicas y métricas (no formularios ni otras columnas)
+const columnChildSchema = baseBlockSchema.refine(
+  block => (COLUMN_CHILD_TYPES as readonly string[]).includes(block.type),
+  { message: 'Este tipo de bloque no se puede poner dentro de una columna.', path: ['type'] }
+)
+
+const columnSchema = z.object({
+  id: z.string(),
+  blocks: z.array(columnChildSchema).optional().default([])
 })
 
 export const createPageSchema = z.object({
@@ -113,7 +196,8 @@ export const createPageSchema = z.object({
             icon: z.string().optional(),
             blocks: z.array(baseBlockSchema).optional().default([])
           })
-        ).optional().default([])
+        ).optional().default([]),
+        columns: z.array(columnSchema).max(4).optional()
       })
     )
   })

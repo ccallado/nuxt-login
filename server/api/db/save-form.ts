@@ -92,7 +92,15 @@ export default defineEventHandler(async (event) => {
     let statement: SQL
 
     if (isUpdate) {
-      const setParts = record.map(([key, value]) => sql`${sql.identifier(key)} = ${toSqlValue(key, value)}`)
+      const setParts = record.map(([key, value]) => {
+        // datos_dinamicos se mezcla con lo que ya tenía: un formulario con solo algunos campos JSON
+        // no borra las demás claves guardadas en la fila.
+        if (key === 'datos_dinamicos' && JSON_TYPES.has(columns.get(key) ?? '')) {
+          const column = sql.identifier(key)
+          return sql`${column} = (COALESCE(${column}::jsonb, '{}'::jsonb) || ${toSqlValue(key, value)})::${sql.raw(columns.get(key)!)}`
+        }
+        return sql`${sql.identifier(key)} = ${toSqlValue(key, value)}`
+      })
       if (modifiedAtColumn) setParts.push(sql`${sql.identifier(modifiedAtColumn)} = NOW()`)
       if (setParts.length === 0) {
         throw createError({ statusCode: 400, message: 'No hay columnas válidas para actualizar.' })

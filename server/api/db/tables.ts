@@ -5,6 +5,32 @@
 import { sql } from 'drizzle-orm'
 import { createDrizzleTable, createTableSchema, removeGeneratedTableFiles } from '#server/utils/create-drizzle-table'
 
+const DYNAMIC_JSON_COLUMN = 'datos_dinamicos'
+const JSON_TYPES = new Set(['json', 'jsonb'])
+// Tipo JSON → tipo de columna equivalente, para que el editor proponga el tipo de campo adecuado.
+const JSON_KEY_TYPES: Record<string, string> = { number: 'numeric', boolean: 'boolean' }
+
+/** Claves que aparecen en datos_dinamicos (muestra de hasta 1000 filas) con su tipo más frecuente. */
+async function getJsonKeys(tableName: string) {
+  const rows = await db.execute(sql`
+    SELECT entry.key, jsonb_typeof(entry.value) AS json_type, count(*) AS total
+    FROM (
+      SELECT ${sql.identifier(DYNAMIC_JSON_COLUMN)}::jsonb AS data
+      FROM ${sql.identifier(tableName)}
+      LIMIT 1000
+    ) AS sample, jsonb_each(sample.data) AS entry
+    WHERE jsonb_typeof(sample.data) = 'object'
+    GROUP BY entry.key, json_type
+    ORDER BY entry.key, total DESC
+  `) as unknown as { key: string, json_type: string }[]
+
+  const keys = new Map<string, string>()
+  for (const row of rows) {
+    if (!keys.has(row.key)) keys.set(row.key, JSON_KEY_TYPES[row.json_type] ?? 'text')
+  }
+  return [...keys].map(([name, dataType]) => ({ name, dataType }))
+}
+
 const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 
 // Tablas propias del núcleo de la aplicación que jamás deben poder editarse/eliminarse desde este panel
@@ -117,9 +143,21 @@ export default defineEventHandler(async (event) => {
       `)
       const commentRows = (commentResult as any).rows || commentResult || []
 
+      // Claves guardadas en el JSON datos_dinamicos de cada tabla que lo tenga, para ofrecerlas
+      // en el creador de páginas junto a las columnas reales.
+      const jsonKeysByTable = new Map<string, { name: string, dataType: string }[]>()
+      const dynamicTables = columnRows
+        .filter((c: any) => c.column_name === DYNAMIC_JSON_COLUMN && JSON_TYPES.has(c.data_type))
+        .map((c: any) => c.table_name as string)
+      for (const tableName of dynamicTables) {
+        jsonKeysByTable.set(tableName, await getJsonKeys(tableName))
+      }
+
       return tableNames.map((tableName: string) => ({
         tableName,
         isProtected: PROTECTED_TABLES.has(tableName),
+        jsonKeys: (jsonKeysByTable.get(tableName) || [])
+          .filter(key => !columnRows.some((c: any) => c.table_name === tableName && c.column_name === key.name)),
         columns: columnRows
           .filter((c: any) => c.table_name === tableName)
           .map((c: any) => {

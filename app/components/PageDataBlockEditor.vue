@@ -1,13 +1,22 @@
 <script setup lang="ts">
+import { FORM_BUTTON_TEMPLATES, type FormButton } from '#shared/utils/form-macros'
+import { FK_DEFAULT_SEPARATOR, FK_DISPLAY_VALUE, FK_MAX_DISPLAY_FIELDS, fkDisplayFields } from '#shared/utils/fk-display'
+
 interface DatabaseColumn {
   name: string
   dataType: string
   notNull?: boolean
+  /** Si es clave foránea: tabla y columna a las que apunta. */
+  references?: { table: string, column: string }
 }
 
 interface DatabaseTable {
   tableName: string
+  /** Tabla del núcleo: sus registros no se leen desde las páginas. */
+  isProtected?: boolean
   columns: DatabaseColumn[]
+  /** Claves encontradas en el JSON datos_dinamicos de la tabla. */
+  jsonKeys?: DatabaseColumn[]
 }
 
 interface FormField {
@@ -21,6 +30,10 @@ interface AvailableColumn {
   id: string
   label: string
   visible: boolean
+  /** Columna clave foránea: qué mostrar del registro relacionado (ver shared/utils/fk-display.ts). */
+  fkDisplay?: string | string[]
+  /** Separador entre los campos cuando fkDisplay tiene varios. */
+  fkSeparator?: string
 }
 
 interface DataBlock {
@@ -32,6 +45,7 @@ interface DataBlock {
   formId?: string
   schemaType?: string
   fields?: FormField[]
+  buttons?: FormButton[]
   availableColumns?: AvailableColumn[]
   onRowClickAction?: 'fill-form' | 'open-page'
   filterByQueryParam?: boolean
@@ -56,10 +70,28 @@ const selectedTable = computed(() =>
 
 const databaseTableOptions = computed(() => tables.value.map(table => table.tableName))
 
-const columnOptions = computed(() => (selectedTable.value?.columns || []).map(column => ({
-  label: `${column.name} (${column.dataType})`,
-  value: column.name
-})))
+// Columnas reales más las claves del JSON datos_dinamicos (se guardan y se leen dentro de ese JSON).
+const sourceFields = computed<DatabaseColumn[]>(() => [
+  ...(selectedTable.value?.columns || []),
+  ...(selectedTable.value?.jsonKeys || [])
+])
+
+const columnOptions = computed(() => [
+  ...(selectedTable.value?.columns || []).map(column => ({
+    label: `${column.name} (${column.dataType})`,
+    value: column.name
+  })),
+  ...(selectedTable.value?.jsonKeys || []).map(key => ({
+    label: `${key.name} (JSON · ${key.dataType})`,
+    value: key.name,
+    icon: 'i-lucide-braces'
+  }))
+])
+
+/** Nombre escrito a mano: sin espacios ni caracteres raros, para usarlo como clave. */
+function normalizeFieldName(name: unknown) {
+  return String(name ?? '').trim().replace(/\s+/g, '_')
+}
 
 const formFieldTypes = ['text', 'number', 'email', 'textarea', 'checkbox']
 
@@ -157,18 +189,75 @@ function onDrop(listType: 'fields' | 'columns', targetIndex: number) {
 }
 
 function applySourceField(field: FormField, fieldName: string) {
-  const column = selectedTable.value?.columns.find(item => item.name === fieldName)
-  if (!column) return
+  const name = normalizeFieldName(fieldName)
+  if (!name) return
+  const source = sourceFields.value.find(item => item.name === name)
 
-  field.id = fieldName
-  field.label = fieldName
-  field.type = inferFieldType(fieldName, column.dataType)
+  field.id = name
+  field.label = name
+  // Un campo escrito a mano (clave JSON nueva) es de texto salvo que el nombre indique otra cosa.
+  field.type = inferFieldType(name, source?.dataType ?? 'text')
 }
 
 function applySourceColumn(column: AvailableColumn, columnName: string) {
-  if (!columnName) return
-  column.id = columnName
-  column.label = columnName
+  const name = normalizeFieldName(columnName)
+  if (!name) return
+  column.id = name
+  column.label = name
+  // El campo a mostrar era de la tabla relacionada de la columna anterior.
+  delete column.fkDisplay
+  delete column.fkSeparator
+}
+
+// Columnas clave foránea de la tabla dinámica: qué se muestra del registro relacionado.
+// Sin nada elegido, la descripción automática; con varios campos, se unen en el orden elegido.
+const fkSeparatorOptions = [
+  { label: 'Espacio', value: ' ' },
+  { label: 'Coma ( , )', value: ', ' },
+  { label: 'Guion ( - )', value: ' - ' },
+  { label: 'Punto medio ( · )', value: ' · ' },
+  { label: 'Barra ( / )', value: ' / ' }
+]
+
+/** Tabla relacionada de una columna, si es clave foránea hacia una tabla que se puede leer. */
+function referencedTable(column: AvailableColumn) {
+  const references = selectedTable.value?.columns.find(item => item.name === column.id)?.references
+  const table = references && tables.value.find(item => item.tableName === references.table)
+  return table && !table.isProtected ? table : undefined
+}
+
+function fkDisplayOptions(column: AvailableColumn) {
+  const table = referencedTable(column)
+  return [
+    { label: 'Valor guardado (sin traducir)', value: FK_DISPLAY_VALUE, icon: 'i-lucide-hash' },
+    ...(table?.columns || []).map(item => ({ label: `${table!.tableName}.${item.name} (${item.dataType})`, value: item.name }))
+  ]
+}
+
+function setFkDisplay(column: AvailableColumn, value: unknown) {
+  const previous = fkDisplayFields(column.fkDisplay)
+  let fields = fkDisplayFields(value)
+  // "Valor guardado" no se combina con campos: el último elegido manda.
+  if (fields.includes(FK_DISPLAY_VALUE)) {
+    fields = previous.includes(FK_DISPLAY_VALUE) ? fields.filter(field => field !== FK_DISPLAY_VALUE) : [FK_DISPLAY_VALUE]
+  }
+  fields = fields.slice(0, FK_MAX_DISPLAY_FIELDS)
+
+  if (!fields.length) delete column.fkDisplay
+  else column.fkDisplay = fields.length === 1 ? fields[0] : fields
+
+  if (fields.length > 1) column.fkSeparator ??= FK_DEFAULT_SEPARATOR
+  else delete column.fkSeparator
+}
+
+function setFkSeparator(column: AvailableColumn, value: unknown) {
+  column.fkSeparator = String(value ?? '').slice(0, 10)
+}
+
+/** Ejemplo de cómo se verá la celda: "campo1, campo2". */
+function fkDisplayPreview(column: AvailableColumn) {
+  const fields = fkDisplayFields(column.fkDisplay)
+  return fields.length > 1 ? fields.join(column.fkSeparator ?? FK_DEFAULT_SEPARATOR) : ''
 }
 
 function addField() {
@@ -179,6 +268,35 @@ function addField() {
     label: 'Nuevo Campo',
     required: false
   })
+}
+
+// ══════════════════════════════════════════════════════════════════════════
+// Botones con acciones (macros) del formulario
+// ══════════════════════════════════════════════════════════════════════════
+const buttonMenuItems = computed(() => [[
+  { label: 'Botón en blanco', icon: 'i-lucide-square-plus', onSelect: () => addButton() },
+  ...FORM_BUTTON_TEMPLATES.map(template => ({
+    label: `Plantilla: ${template.label}`,
+    icon: template.button.icon,
+    onSelect: () => addButton(template.button)
+  }))
+]])
+
+function addButton(template?: Omit<FormButton, 'id'>) {
+  if (!Array.isArray(block.value.buttons)) block.value.buttons = []
+  block.value.buttons.push({
+    id: `btn_${Date.now()}`,
+    label: 'Nuevo botón',
+    icon: 'i-lucide-external-link',
+    action: 'open-page',
+    target: '',
+    newTab: false,
+    ...template
+  })
+}
+
+function removeButton(index: number) {
+  block.value.buttons?.splice(index, 1)
 }
 
 function addColumn() {
@@ -278,6 +396,7 @@ function addColumn() {
               size="sm"
               class="w-full sm:w-1/3"
               @update:model-value="(name) => applySourceField(field, name)"
+              @create="(name: string) => applySourceField(field, name)"
             />
             <UInput
               v-model="field.label"
@@ -306,6 +425,41 @@ function addColumn() {
           </div>
         </div>
       </div>
+    </div>
+
+    <div
+      v-if="block.type === 'form-fields'"
+      class="space-y-2 pt-2"
+    >
+      <div class="flex justify-between items-center">
+        <span class="text-xs font-semibold text-gray-700 dark:text-gray-300">Botones con acciones:</span>
+        <UDropdownMenu
+          :items="buttonMenuItems"
+          :content="{ align: 'end' }"
+        >
+          <UButton
+            icon="i-lucide-plus"
+            size="xs"
+            variant="subtle"
+            label="Añadir botón"
+            trailing-icon="i-lucide-chevron-down"
+          />
+        </UDropdownMenu>
+      </div>
+      <p
+        v-if="!block.buttons?.length"
+        class="text-xs italic text-gray-400"
+      >
+        Sin botones. Abren una página o una URL con los datos del registro cargado: {campo} se sustituye por su valor.
+      </p>
+
+      <FormButtonEditor
+        v-for="(boton, index) in block.buttons || []"
+        :key="boton.id"
+        :button="boton"
+        :field-ids="(block.fields || []).map(field => field.id)"
+        @remove="removeButton(index)"
+      />
     </div>
 
     <div
@@ -436,12 +590,43 @@ function addColumn() {
               size="sm"
               class="min-w-48 flex-1"
               @update:model-value="(name) => applySourceColumn(column, name)"
+              @create="(name: string) => applySourceColumn(column, name)"
             />
             <UInput
               v-model="column.label"
               placeholder="Etiqueta"
               size="sm"
               class="min-w-32 flex-1"
+            />
+            <USelectMenu
+              v-if="referencedTable(column)"
+              :model-value="fkDisplayFields(column.fkDisplay)"
+              :items="fkDisplayOptions(column)"
+              value-key="value"
+              label-key="label"
+              multiple
+              searchable
+              size="sm"
+              icon="i-lucide-link"
+              placeholder="Descripción automática"
+              :title="`Qué mostrar de ${referencedTable(column)?.tableName} (varios campos se unen en el orden elegido)`"
+              class="min-w-48 flex-1"
+              @update:model-value="(value) => setFkDisplay(column, value)"
+            />
+            <USelectMenu
+              v-if="referencedTable(column) && fkDisplayFields(column.fkDisplay).length > 1"
+              :model-value="column.fkSeparator ?? FK_DEFAULT_SEPARATOR"
+              :items="fkSeparatorOptions"
+              value-key="value"
+              label-key="label"
+              create-item="always"
+              size="sm"
+              icon="i-lucide-separator-vertical"
+              placeholder="Separador"
+              :title="`Separador. Ejemplo: ${fkDisplayPreview(column)}`"
+              class="w-40"
+              @update:model-value="(value) => setFkSeparator(column, value)"
+              @create="(value: string) => setFkSeparator(column, value)"
             />
             <UCheckbox
               v-model="column.visible"

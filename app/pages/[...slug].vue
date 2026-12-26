@@ -5,6 +5,9 @@
 import type { FormSubmitEvent } from '@nuxt/ui'
 // import { profileSchema } from '#shared/zod/profile.schema'
 import { reactive, computed, watch, ref } from 'vue'
+import type { FormButton } from '#shared/utils/form-macros'
+import { FK_DEFAULT_SEPARATOR, FK_DISPLAY_VALUE, fkDisplayFields } from '#shared/utils/fk-display'
+import { columnSpans, isContentBlockType } from '#shared/utils/page-blocks'
 // import UserSelect from '~/components/UserSelect.vue'
 
 const route = useRoute()
@@ -57,6 +60,13 @@ const tablePks = reactive<Record<string, string | null>>({})
 const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
+// Claves foráneas de cada tabla (columna → tabla referenciada) y opciones de sus desplegables (clave: 'tabla.campo').
+type ForeignKeyInfo = { table: string, column: string, displayField: string }
+type ForeignKeyOption = { value: unknown, label: string }
+const tableForeignKeys = reactive<Record<string, Record<string, ForeignKeyInfo>>>({})
+const fkOptions = reactive<Record<string, ForeignKeyOption[]>>({})
+// Tablas dinámicas: por bloque y columna clave foránea, valor guardado → texto del registro relacionado
+const fkCellLabels = reactive<Record<string, Record<string, Record<string, string>>>>({})
 const listaUsuariosDB = ref<{ id: number, email: string }[]>([])
 
 // Modo de cada formulario (clave: block.id): 'create' al pulsar Crear, 'update' al pulsar Modificar.
@@ -95,6 +105,30 @@ function stateFor(block: any): Record<string, any> {
   return formStates[block.id]!
 }
 
+// Bloques metidos dentro de otro: los de cada pestaña (form-fields-tabs) y los de cada columna (columns).
+function bloquesHijos(block: any): any[] {
+  if (block?.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
+    return block.tabs.flatMap((tab: any) => Array.isArray(tab.blocks) ? tab.blocks : [])
+  }
+  if (block?.type === 'columns' && Array.isArray(block.columns)) {
+    return block.columns.flatMap((column: any) => Array.isArray(column.blocks) ? column.blocks : [])
+  }
+  return []
+}
+
+/** Clases de una columna según la distribución del bloque (la rejilla es de 12 en pantallas medianas). */
+const COLUMN_SPAN_CLASS: Record<number, string> = {
+  3: 'md:col-span-3',
+  4: 'md:col-span-4',
+  6: 'md:col-span-6',
+  8: 'md:col-span-8',
+  9: 'md:col-span-9',
+  12: 'md:col-span-12'
+}
+function claseColumna(block: any, index: number) {
+  return COLUMN_SPAN_CLASS[columnSpans(block.layout)[index] ?? 12]
+}
+
 // Todos los formularios de la página (raíz y dentro de pestañas).
 function formulariosDePagina(): any[] {
   const forms: any[] = []
@@ -125,15 +159,73 @@ function hayRegistroSeleccionado(block: any) {
 }
 
 // Guarda la clave primaria de una tabla a partir de la respuesta de /api/db/query.
-function registrarPk(table: string, res: { primaryKey?: string | null } | null | undefined) {
-  if (table && res && 'primaryKey' in res) tablePks[table] = res.primaryKey ?? null
+function registrarPk(table: string, res: { primaryKey?: string | null, foreignKeys?: Record<string, unknown> } | null | undefined) {
+  if (!table || !res) return
+  if ('primaryKey' in res) tablePks[table] = res.primaryKey ?? null
+  if (res.foreignKeys) {
+    const foreignKeys = Object.fromEntries(Object.entries(res.foreignKeys).filter(([, fk]) => (
+      typeof fk === 'object' && fk !== null && 'table' in fk && 'column' in fk
+    ))) as Record<string, ForeignKeyInfo>
+    tableForeignKeys[table] = foreignKeys
+    // Las que apuntan a users usan el desplegable de usuarios (lista filtrada por /api/db/users-list).
+    tableUserFields[table] = Object.entries(foreignKeys).filter(([, fk]) => fk.table === 'users').map(([field]) => field)
+  }
+}
+
+// Descarga las opciones de los campos de un formulario que son claves foráneas (salvo las de users).
+async function cargarOpcionesFk(block: any) {
+  const table = formTable(block)
+  const foreignKeys = tableForeignKeys[table] || {}
+  for (const field of block.fields || []) {
+    const fk = foreignKeys[field.id]
+    const key = `${table}.${field.id}`
+    if (!fk || fk.table === 'users' || fkOptions[key]) continue
+    try {
+      fkOptions[key] = await requestFetch<ForeignKeyOption[]>(
+        `/api/db/fk-options?table=${encodeURIComponent(table)}&field=${encodeURIComponent(field.id)}`
+      )
+    } catch {
+      // Sin opciones, el campo se queda como un cuadro de texto.
+      console.warn(`No se pudieron cargar las opciones de ${key}.`)
+    }
+  }
+}
+
+// Textos de las columnas clave foránea de una tabla dinámica (salvo las de users, que ya muestran el email).
+async function cargarEtiquetasFk(block: any) {
+  const table = block.tableName
+  const foreignKeys = tableForeignKeys[table] || {}
+  const labels: Record<string, Record<string, string>> = {}
+  for (const column of block.availableColumns || []) {
+    const fk = foreignKeys[column.id]
+    const fields = fkDisplayFields(column.fkDisplay)
+    if (!fk || fk.table === 'users' || fields.includes(FK_DISPLAY_VALUE)) continue
+    try {
+      const params = new URLSearchParams({ table, field: column.id })
+      if (fields.length) {
+        params.set('display', fields.join(','))
+        params.set('sep', column.fkSeparator ?? FK_DEFAULT_SEPARATOR)
+      }
+      const options = await requestFetch<Array<ForeignKeyOption & { text?: string }>>(`/api/db/fk-options?${params}`)
+      labels[column.id] = Object.fromEntries((options || []).map(option => [String(option.value), option.text ?? option.label]))
+    } catch {
+      // Sin textos, la columna muestra el valor guardado.
+      console.warn(`No se pudieron cargar los textos de ${table}.${column.id}.`)
+    }
+  }
+  fkCellLabels[block.id] = labels
+}
+
+/** Opciones del desplegable si el campo es una clave foránea (no de users); undefined si no lo es. */
+function opcionesFk(block: any, fieldId: string): ForeignKeyOption[] | undefined {
+  return fkOptions[`${formTable(block)}.${fieldId}`]
 }
 
 // Pide solo la clave primaria (?meta=1) de la tabla de un formulario si aún no se conoce.
 async function asegurarPk(table: string) {
   if (!table || table in tablePks) return
   try {
-    const res = await requestFetch<{ primaryKey: string | null }>(`/api/db/query?table=${encodeURIComponent(table)}&meta=1`)
+    const res = await requestFetch<{ primaryKey: string | null, foreignKeys: Record<string, unknown> }>(`/api/db/query?table=${encodeURIComponent(table)}&meta=1`)
     registrarPk(table, res)
   } catch {
     tablePks[table] = null
@@ -215,6 +307,37 @@ async function borrarRegistro(block: any) {
   }
 }
 
+// Botones con acciones del formulario (shared/utils/form-macros.ts): abren una página o una URL
+// con los valores del registro cargado. No ejecutan código.
+function botonesDe(block: any): FormButton[] {
+  return Array.isArray(block.buttons) ? block.buttons : []
+}
+
+/** El botón se puede usar si todos los campos de su destino ({campo}) tienen valor en el formulario. */
+function botonDisponible(block: any, button: FormButton) {
+  const { missing, valid } = buildMacroUrl(button, stateFor(block))
+  return valid && missing.length === 0
+}
+
+async function ejecutarBoton(block: any, button: FormButton) {
+  const { url, missing, valid } = buildMacroUrl(button, stateFor(block))
+  if (missing.length) {
+    toast.add({ title: 'Selecciona un registro', description: `Falta: ${missing.join(', ')}.`, color: 'warning' })
+    return
+  }
+  if (!valid) {
+    toast.add({ title: 'Botón mal configurado', description: 'El destino no es válido.', color: 'error' })
+    return
+  }
+  if (button.action === 'open-url') {
+    window.open(url, '_blank', 'noopener,noreferrer')
+  } else if (button.newTab) {
+    window.open(url, '_blank', 'noopener')
+  } else {
+    await navigateTo(url)
+  }
+}
+
 function isUserReferenceField(fieldId: string, tableName?: string) {
   const fieldName = fieldId.toLowerCase()
   const knownUserFields = ['propietarioid', 'creadaporid', 'modificadoporid']
@@ -278,8 +401,9 @@ watch(pageData, async (newPage) => {
           state[field.id] = field.type === 'checkbox' ? false : null
         }
       }
-      // Clave primaria de su tabla, para saber qué registro modifica o borra
+      // Clave primaria y claves foráneas de su tabla: qué registro modifica o borra y qué campos son desplegables
       await asegurarPk(formTable(block))
+      await cargarOpcionesFk(block)
     }
 
     // B. Descargar las filas de la tabla física en PostgreSQL
@@ -290,14 +414,7 @@ watch(pageData, async (newPage) => {
         if (res) {
           registrarPk(block.tableName, res)
           dataRows[block.id] = res.rows
-          tableUserFields[block.tableName] = Object.entries(res.foreignKeys || {})
-            .filter(([, foreignKey]) => (
-              typeof foreignKey === 'object'
-              && foreignKey !== null
-              && 'table' in foreignKey
-              && foreignKey.table === 'users'
-            ))
-            .map(([fieldName]) => fieldName)
+          await cargarEtiquetasFk(block)
         }
       } catch {
         console.warn(`No se pudo leer la tabla física '${block.tableName}'.`)
@@ -318,16 +435,10 @@ watch(pageData, async (newPage) => {
   for (const block of newPage.content.blocks) {
     await procesarBloque(block)
 
-    // A2/B2/C2. Formularios por pestañas (form-fields-tabs): también hay que inicializar
-    // los campos y descargar las tablas físicas de los bloques ANIDADOS dentro de cada pestaña
-    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
-      for (const tab of block.tabs) {
-        if (Array.isArray(tab.blocks)) {
-          for (const nestedBlock of tab.blocks) {
-            await procesarBloque(nestedBlock)
-          }
-        }
-      }
+    // A2/B2/C2. Pestañas y columnas: también hay que inicializar los campos y descargar
+    // las tablas físicas de los bloques ANIDADOS dentro de cada pestaña o columna
+    for (const nestedBlock of bloquesHijos(block)) {
+      await procesarBloque(nestedBlock)
     }
   }
 
@@ -345,9 +456,7 @@ async function aplicarQueryParamsAFormulario() {
   // Filas ya descargadas por las tablas dinámicas de la página, por nombre de tabla
   const dynamicTablesByName = new Map<string, any[]>()
   for (const block of pageData.value?.content?.blocks || []) {
-    const candidates = block.type === 'form-fields-tabs' && Array.isArray(block.tabs)
-      ? block.tabs.flatMap((tab: any) => Array.isArray(tab.blocks) ? tab.blocks : [])
-      : [block]
+    const candidates = [block, ...bloquesHijos(block)]
     for (const candidate of candidates) {
       if (candidate.type === 'dynamic-table' && candidate.tableName && Array.isArray(dataRows[candidate.id])) {
         dynamicTablesByName.set(candidate.tableName, dataRows[candidate.id]!)
@@ -442,13 +551,8 @@ async function refrescarTablas() {
 
   for (const block of pageData.value?.content?.blocks || []) {
     await refrescarTablaDinamica(block)
-
-    if (block.type === 'form-fields-tabs' && Array.isArray(block.tabs)) {
-      for (const tab of block.tabs) {
-        for (const nestedBlock of Array.isArray(tab.blocks) ? tab.blocks : []) {
-          await refrescarTablaDinamica(nestedBlock)
-        }
-      }
+    for (const nestedBlock of bloquesHijos(block)) {
+      await refrescarTablaDinamica(nestedBlock)
     }
   }
 }
@@ -665,6 +769,20 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                     :disabled="!hayRegistroSeleccionado(block)"
                     @click="borrarRegistro(block)"
                   />
+                  <!-- Botones con acciones configurados en el creador de páginas -->
+                  <template v-if="!isEditMode(block)">
+                    <UButton
+                      v-for="button in botonesDe(block)"
+                      :key="button.id"
+                      :label="button.label"
+                      :icon="button.icon"
+                      color="neutral"
+                      variant="outline"
+                      class="w-fit"
+                      :disabled="!botonDisponible(block, button)"
+                      @click="ejecutarBoton(block, button)"
+                    />
+                  </template>
                   <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
                   <UButton
                     v-if="isEditMode(block)"
@@ -724,7 +842,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
 
                       <!-- CONDICIÓN 2 AUTOMÁTICA: CONTROL POR OBJETOS DE NUXT UI v3 -->
                       <USelectMenu
-                        v-else-if="isUserReferenceField(field.id, block.tableName)"
+                        v-else-if="isUserReferenceField(field.id, formTable(block))"
                         v-model="stateFor(block)[field.id]"
                         :items="listaUsuariosDB"
                         label-key="email"
@@ -742,6 +860,20 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                           </span>
                         </template>
                       </USelectMenu>
+
+                      <!-- Clave foránea a otra tabla: desplegable con sus registros -->
+                      <USelectMenu
+                        v-else-if="opcionesFk(block, field.id)"
+                        v-model="stateFor(block)[field.id]"
+                        :items="opcionesFk(block, field.id)"
+                        label-key="label"
+                        value-key="value"
+                        searchable
+                        clear
+                        placeholder="Selecciona un registro..."
+                        class="w-full"
+                        :disabled="!isEditMode(block)"
+                      />
 
                       <!-- CONDICIÓN 3: Inputs numéricos y de texto/email -->
                       <UInput
@@ -797,55 +929,11 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
               </UTabs>
             </div>
 
-            <!-- [CORREGIDO] COMPONENTE 3: PANEL DE INDICADORES (stat-cards) -->
-            <div
+            <!-- COMPONENTE 3: PANEL DE INDICADORES (stat-cards) -->
+            <StatCardsBlock
               v-else-if="block.type === 'stat-cards'"
-              class="space-y-3"
-            >
-              <div class="border-b border-gray-200 dark:border-gray-800 pb-2">
-                <h2 class="text-lg font-bold text-gray-900 dark:text-white">
-                  {{ block.title }}
-                </h2>
-                <p
-                  v-if="block.description"
-                  class="text-xs text-gray-500"
-                >
-                  {{ block.description }}
-                </p>
-              </div>
-
-              <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-4">
-                <div
-                  v-for="(stat, idx) in block.stats || []"
-                  :key="idx"
-                  class="p-4 bg-gray-900/50 border border-gray-800 rounded-xl flex items-center justify-between shadow-sm"
-                >
-                  <div class="space-y-1">
-                    <p class="text-xs font-semibold text-gray-400 uppercase tracking-wider">
-                      {{ stat.label }}
-                    </p>
-                    <div class="flex items-baseline gap-2">
-                      <span class="text-2xl font-bold font-mono text-white">
-                        {{ stat.value }}
-                      </span>
-                      <span
-                        v-if="stat.change"
-                        class="text-xs font-medium text-green-400"
-                      >
-                        {{ stat.change }}
-                      </span>
-                    </div>
-                  </div>
-                  <div class="p-2 bg-gray-800 rounded-lg text-green-500 flex items-center justify-center">
-                    <!-- Fallback a icono genérico si no encuentra el de heroicons -->
-                    <UIcon
-                      :name="stat.icon || 'i-lucide-chart-no-axes-column-increasing'"
-                      class="w-6 h-6"
-                    />
-                  </div>
-                </div>
-              </div>
-            </div>
+              :block="block"
+            />
 
             <!-- [CORREGIDO] COMPONENTE 4: TIMELINE DE AUDITORÍA (sap-logs) -->
             <div
@@ -910,9 +998,54 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
               :selected-column-ids="selectedColumnsMap[block.id] || []"
               :user-fields="tableUserFields[block.tableName] || []"
               :users="listaUsuariosDB"
+              :fk-labels="fkCellLabels[block.id]"
               @update:selected-column-ids="updateColumnVisibility(block.id, $event)"
               @select-row="(row) => handleRowSelect(block, row)"
             />
+
+            <!-- CONTENIDO WEB: portada, título, texto, imagen, carrusel, tarjetas, botones, separador -->
+            <PageContentBlock
+              v-else-if="isContentBlockType(block.type)"
+              :block="block"
+            />
+
+            <!-- COLUMNAS: rejilla de 12 en pantallas medianas; en móvil, una columna debajo de otra -->
+            <div
+              v-else-if="block.type === 'columns'"
+              class="grid grid-cols-1 gap-6 md:grid-cols-12"
+            >
+              <div
+                v-for="(column, columnIndex) in block.columns || []"
+                :key="column.id || columnIndex"
+                class="min-w-0 space-y-6"
+                :class="claseColumna(block, Number(columnIndex))"
+              >
+                <template
+                  v-for="(columnBlock, columnBlockIndex) in column.blocks || []"
+                  :key="`${columnBlock.id || 'block'}-${columnBlockIndex}`"
+                >
+                  <PageContentBlock
+                    v-if="isContentBlockType(columnBlock.type)"
+                    :block="columnBlock"
+                  />
+                  <StatCardsBlock
+                    v-else-if="columnBlock.type === 'stat-cards'"
+                    :block="columnBlock"
+                  />
+                  <DynamicTableBlock
+                    v-else-if="columnBlock.type === 'dynamic-table'"
+                    :block="columnBlock"
+                    :rows="getFilteredRows(columnBlock)"
+                    :selected-column-ids="selectedColumnsMap[columnBlock.id] || []"
+                    :user-fields="tableUserFields[columnBlock.tableName] || []"
+                    :users="listaUsuariosDB"
+                    :fk-labels="fkCellLabels[columnBlock.id]"
+                    @update:selected-column-ids="updateColumnVisibility(columnBlock.id, $event)"
+                    @select-row="(row) => handleRowSelect(columnBlock, row)"
+                  />
+                </template>
+              </div>
+            </div>
 
             <!-- NUEVO COMPONENTE: FORMULARIO DINÁMICO POR PESTAÑAS -->
             <div
@@ -982,6 +1115,19 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                               :disabled="!hayRegistroSeleccionado(nestedBlock)"
                               @click="borrarRegistro(nestedBlock)"
                             />
+                            <template v-if="!isEditMode(nestedBlock)">
+                              <UButton
+                                v-for="button in botonesDe(nestedBlock)"
+                                :key="button.id"
+                                :label="button.label"
+                                :icon="button.icon"
+                                color="neutral"
+                                variant="outline"
+                                class="w-fit"
+                                :disabled="!botonDisponible(nestedBlock, button)"
+                                @click="ejecutarBoton(nestedBlock, button)"
+                              />
+                            </template>
                             <!-- 👑 Botón Grabar cambios (solo en modo edición) -->
                             <UButton
                               v-if="isEditMode(nestedBlock)"
@@ -1034,7 +1180,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                                   :disabled="!isEditMode(nestedBlock)"
                                 />
                                 <USelectMenu
-                                  v-else-if="isUserReferenceField(field.id, nestedBlock.tableName)"
+                                  v-else-if="isUserReferenceField(field.id, formTable(nestedBlock))"
                                   v-model="stateFor(nestedBlock)[field.id]"
                                   :items="listaUsuariosDB"
                                   label-key="email"
@@ -1050,6 +1196,18 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                                     </span>
                                   </template>
                                 </USelectMenu>
+                                <USelectMenu
+                                  v-else-if="opcionesFk(nestedBlock, field.id)"
+                                  v-model="stateFor(nestedBlock)[field.id]"
+                                  :items="opcionesFk(nestedBlock, field.id)"
+                                  label-key="label"
+                                  value-key="value"
+                                  searchable
+                                  clear
+                                  placeholder="Selecciona un registro..."
+                                  class="w-full"
+                                  :disabled="!isEditMode(nestedBlock)"
+                                />
                                 <UInput
                                   v-else-if="field.type === 'number'"
                                   v-model.number="stateFor(nestedBlock)[field.id]"
@@ -1080,8 +1238,15 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                         :selected-column-ids="selectedColumnsMap[nestedBlock.id] || []"
                         :user-fields="tableUserFields[nestedBlock.tableName] || []"
                         :users="listaUsuariosDB"
+                        :fk-labels="fkCellLabels[nestedBlock.id]"
                         @update:selected-column-ids="updateColumnVisibility(nestedBlock.id, $event)"
                         @select-row="(row) => handleRowSelect(nestedBlock, row)"
+                      />
+
+                      <!-- Contenido web dentro de la pestaña -->
+                      <PageContentBlock
+                        v-else-if="isContentBlockType(nestedBlock.type)"
+                        :block="nestedBlock"
                       />
 
                       <!-- Gestión SAP -->

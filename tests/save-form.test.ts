@@ -88,6 +88,10 @@ describe('save-form', () => {
     const cambio = await call('PUT', { table: 'fichas', id: ficha.id }, { calle: 'Menor' })
     expect(cambio.ok?.data[0]).toMatchObject({ id: ficha.id, calle: 'Menor' })
 
+    // Modificar solo una clave JSON conserva las demás.
+    const soloPlanta = await call('PUT', { table: 'fichas', id: ficha.id }, { planta: 4, trastero: 'sí' })
+    expect(soloPlanta.ok?.data[0]?.datos_dinamicos).toEqual({ ascensor: true, planta: 4, trastero: 'sí' })
+
     // Un uuid mal formado no provoca un error 500.
     expect((await call('DELETE', { table: 'fichas' }, { id: 'no-es-uuid' })).status).toBe(404)
     expect((await call('DELETE', { table: 'fichas' }, { id: ficha.id })).ok?.data[0]?.id).toBe(ficha.id)

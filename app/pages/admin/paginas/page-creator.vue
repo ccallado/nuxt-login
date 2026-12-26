@@ -4,6 +4,10 @@
 import { ref, reactive, computed, onMounted } from 'vue'
 import type { DropdownMenuItem } from '@nuxt/ui'
 import { navigationIconOptions } from '#shared/utils/navigation-icons'
+import {
+  COLUMNS_BLOCK_INFO, CONTENT_BLOCK_INFO, CONTENT_BLOCK_TYPES, type ContentBlockType,
+  createColumnsBlock, createContentBlock, isContentBlockType
+} from '#shared/utils/page-blocks'
 
 definePageMeta({
   middleware: ['authenticated'],
@@ -155,6 +159,17 @@ const removeBlock = (index: number) => {
   formState.content.blocks.splice(index, 1)
 }
 
+/** Sube (-1) o baja (+1) un bloque de la raíz, saltando el formulario por pestañas (tiene su propio diseñador). */
+function moverBloque(block: any, offset: number) {
+  const blocks = formState.content.blocks
+  const from = blocks.indexOf(block)
+  let to = from + offset
+  while (blocks[to]?.type === 'form-fields-tabs') to += offset
+  if (from === -1 || to < 0 || to >= blocks.length) return
+  blocks.splice(from, 1)
+  blocks.splice(to, 0, block)
+}
+
 // Cargar desde PostgreSQL respetando el nuevo esquema unificado
 onMounted(async () => {
   if (isEditing.value) {
@@ -179,6 +194,12 @@ onMounted(async () => {
                   visible: true
                 }))
               }
+            }
+            if (block.type === 'columns' && Array.isArray(block.columns)) {
+              block.columns.forEach((column: any) => {
+                if (!Array.isArray(column.blocks)) column.blocks = []
+                column.blocks.forEach(initializeBlockDataSource)
+              })
             }
             if (block.type === 'form-fields-tabs') {
               if (!Array.isArray(block.tabs)) block.tabs = []
@@ -242,6 +263,14 @@ async function handlePublishPage() {
     const clonBloque = { ...block }
 
     ensureDynamicTableDefaults(clonBloque)
+
+    if (clonBloque.type === 'columns') {
+      clonBloque.columns = (clonBloque.columns || []).map((column: any) => {
+        const blocks = Array.isArray(column.blocks) ? column.blocks : []
+        blocks.forEach(ensureDynamicTableDefaults)
+        return { ...column, blocks }
+      })
+    }
 
     if (clonBloque.type === 'form-fields-tabs') {
       clonBloque.title = clonBloque.title || 'Formulario Modular'
@@ -386,7 +415,43 @@ const blockCreationItems: DropdownMenuItem[][] = [[
       mostrarDisenadorTabs.value = !mostrarDisenadorTabs.value
     }
   }
-]]
+], [
+  // Maquetación y contenido web (shared/utils/page-blocks.ts)
+  {
+    label: COLUMNS_BLOCK_INFO.label,
+    icon: COLUMNS_BLOCK_INFO.icon,
+    onSelect: () => formState.content.blocks.push(createColumnsBlock())
+  }
+], CONTENT_BLOCK_TYPES.map(type => ({
+  label: CONTENT_BLOCK_INFO[type].label,
+  icon: CONTENT_BLOCK_INFO[type].icon,
+  onSelect: () => formState.content.blocks.push(createContentBlock(type))
+}))]
+
+const DATA_BLOCK_INFO: Record<string, { label: string, icon: string }> = {
+  'form-fields': { label: 'Formulario', icon: 'i-lucide-square-pen' },
+  'form-fields-tabs': { label: 'Formulario por Pestañas', icon: 'i-lucide-layers' },
+  'sap-tabs': { label: 'Gestión SAP', icon: 'i-lucide-table-2' },
+  'stat-cards': { label: 'Métricas / KPIs', icon: 'i-lucide-chart-no-axes-column-increasing' },
+  'sap-logs': { label: 'Historial de Auditoría', icon: 'i-lucide-clock' },
+  'code-viewer': { label: 'Visor de Código', icon: 'i-lucide-code' },
+  'dynamic-table': { label: 'Tabla Dinámica Universal', icon: 'i-lucide-database' },
+  'columns': COLUMNS_BLOCK_INFO
+}
+
+/** Nombre e icono de un bloque para la cabecera de su tarjeta en el editor. */
+function blockInfo(type: string) {
+  return isContentBlockType(type) ? CONTENT_BLOCK_INFO[type] : DATA_BLOCK_INFO[type] ?? { label: type, icon: 'i-lucide-square' }
+}
+
+/** Bloques con editor propio (sin los campos genéricos de título y descripción). */
+function hasOwnEditor(type: string) {
+  return type === 'form-fields' || type === 'dynamic-table' || type === 'columns' || isContentBlockType(type)
+}
+
+function createTableForColumn(id: string) {
+  return createDynamicTableBlock('Tabla en columna', '', id)
+}
 
 // ============================================================
 // DISEÑADOR DE FORMULARIO POR PESTAÑAS
@@ -431,7 +496,7 @@ function agregarPestaña() {
   mostrarDisenadorTabs.value = true
 }
 
-type TabBlockType = 'form-fields' | 'sap-tabs' | 'dynamic-table' | 'stat-cards' | 'sap-logs' | 'code-viewer'
+type TabBlockType = 'form-fields' | 'sap-tabs' | 'dynamic-table' | 'stat-cards' | 'sap-logs' | 'code-viewer' | ContentBlockType
 
 const tabBlockIcons: Record<string, string> = {
   'form-fields': 'i-lucide-square-pen',
@@ -439,7 +504,8 @@ const tabBlockIcons: Record<string, string> = {
   'dynamic-table': 'i-lucide-database',
   'stat-cards': 'i-lucide-chart-no-axes-column-increasing',
   'sap-logs': 'i-lucide-clock',
-  'code-viewer': 'i-lucide-code'
+  'code-viewer': 'i-lucide-code',
+  ...Object.fromEntries(CONTENT_BLOCK_TYPES.map(type => [type, CONTENT_BLOCK_INFO[type].icon]))
 }
 
 const tabBlockTypes: Array<{ type: TabBlockType, label: string, icon: string }> = [
@@ -456,6 +522,10 @@ function getTabBlockMenuItems(tabId: string): DropdownMenuItem[][] {
     label: item.label,
     icon: item.icon,
     onSelect: () => agregarBloqueAPestana(tabId, item.type)
+  })), CONTENT_BLOCK_TYPES.map(type => ({
+    label: CONTENT_BLOCK_INFO[type].label,
+    icon: CONTENT_BLOCK_INFO[type].icon,
+    onSelect: () => agregarBloqueAPestana(tabId, type)
   }))]
 }
 
@@ -472,7 +542,9 @@ function agregarBloqueAPestana(tabId: string, tipo: TabBlockType) {
 
   const newId = `block_${Date.now()}`
 
-  if (tipo === 'form-fields') {
+  if (isContentBlockType(tipo)) {
+    tabDestino.blocks.push(createContentBlock(tipo))
+  } else if (tipo === 'form-fields') {
     tabDestino.blocks.push(createFormBlock('Formulario en Pestaña', 'Formulario embebido', newId))
   } else if (tipo === 'sap-tabs') {
     tabDestino.blocks.push({
@@ -803,6 +875,11 @@ function quitarBloqueTabs() {
                       :tables="databaseTables || []"
                     />
 
+                    <PageContentBlockEditor
+                      v-else-if="isContentBlockType(bloque.type)"
+                      :block="bloque"
+                    />
+
                     <div
                       v-else-if="bloque.type === 'sap-tabs'"
                       class="grid grid-cols-1 gap-3 sm:grid-cols-2"
@@ -954,40 +1031,40 @@ function quitarBloqueTabs() {
               >
                 <div class="flex justify-between items-center border-b border-gray-100 dark:border-gray-800 pb-2">
                   <span class="text-sm font-bold flex items-center gap-2 text-gray-700 dark:text-gray-300">
-                    <!-- Mapeo dinámico de iconos según el tipo de bloque real -->
-                    <UIcon
-                      :name="
-                        block.type === 'form-fields' ? 'i-lucide-square-pen'
-                        : block.type === 'form-fields-tabs' ? 'i-lucide-layers'
-                          : block.type === 'sap-tabs' ? 'i-lucide-table-2'
-                            : block.type === 'stat-cards' ? 'i-lucide-chart-no-axes-column-increasing'
-                              : block.type === 'sap-logs' ? 'i-lucide-clock'
-                                : block.type === 'code-viewer' ? 'i-lucide-code'
-                                  : 'i-lucide-database'
-                      "
-                    />
-                    Bloque #{{ bIndex + 1 }}: {{
-                      block.type === 'form-fields' ? 'Formulario'
-                      : block.type === 'form-fields-tabs' ? 'Formulario por Pestañas'
-                        : block.type === 'sap-tabs' ? 'Gestión SAP'
-                          : block.type === 'stat-cards' ? 'Métricas / KPIs'
-                            : block.type === 'sap-logs' ? 'Historial de Auditoría'
-                              : block.type === 'code-viewer' ? 'Visor de Código' : 'Tabla Dinámica Universal'
-                    }}
+                    <UIcon :name="blockInfo(block.type).icon" />
+                    Bloque #{{ bIndex + 1 }}: {{ blockInfo(block.type).label }}
                   </span>
-                  <UButton
-                    icon="i-lucide-trash"
-                    color="error"
-                    variant="ghost"
-                    size="xs"
-                    label="Quitar"
-                    @click="removeBlock(formState.content.blocks.indexOf(block))"
-                  />
+                  <div class="flex items-center gap-1">
+                    <UButton
+                      icon="i-lucide-arrow-up"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Subir bloque"
+                      :disabled="bIndex === 0"
+                      @click="moverBloque(block, -1)"
+                    />
+                    <UButton
+                      icon="i-lucide-arrow-down"
+                      variant="ghost"
+                      size="xs"
+                      aria-label="Bajar bloque"
+                      :disabled="bIndex === bloquesRaizVisibles.length - 1"
+                      @click="moverBloque(block, 1)"
+                    />
+                    <UButton
+                      icon="i-lucide-trash"
+                      color="error"
+                      variant="ghost"
+                      size="xs"
+                      label="Quitar"
+                      @click="removeBlock(formState.content.blocks.indexOf(block))"
+                    />
+                  </div>
                 </div>
 
                 <div class="space-y-3 pt-2">
                   <div
-                    v-if="block.type !== 'form-fields' && block.type !== 'dynamic-table'"
+                    v-if="!hasOwnEditor(block.type)"
                     class="space-y-3"
                   >
                     <UFormField label="Título del Bloque">
@@ -1009,6 +1086,18 @@ function quitarBloqueTabs() {
                     :block="block"
                     :tables="databaseTables || []"
                     class="border-t border-gray-100 dark:border-gray-800 pt-3"
+                  />
+
+                  <PageContentBlockEditor
+                    v-if="isContentBlockType(block.type)"
+                    :block="block"
+                  />
+
+                  <PageColumnsEditor
+                    v-if="block.type === 'columns'"
+                    :block="block"
+                    :tables="databaseTables || []"
+                    :create-dynamic-table="createTableForColumn"
                   />
 
                   <!-- CONFIGURACIÓN ESPECÍFICA: GESTIÓN SAP -->
