@@ -59,6 +59,9 @@ export default defineTask({
           columns: (header: string[]) =>
             header.map(col => col.replace(/_([a-z0-9])/gi, (_, letter) => letter.toUpperCase())),
           skip_empty_lines: true,
+          // Acepta saltos de línea de Windows y de Linux mezclados (editar un CSV con otro editor
+          // no debe romper el seed: con uno solo, una fila con el otro salto se pega a la siguiente).
+          record_delimiter: ['\r\n', '\n'],
           trim: true,
           cast: (value, context) => {
             if (context.header) return value
