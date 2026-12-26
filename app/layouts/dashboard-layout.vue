@@ -98,12 +98,11 @@ interface CustomNavigationItem extends NavigationMenuItem {
 
 const route = useRoute()
 const open = ref(false)
-// Estado inicial: leer desde localStorage de forma síncrona para evitar parpadeo al navegar
-const collapsed = ref(
-  typeof window !== 'undefined' && localStorage
-    ? localStorage.getItem('sidebarCollapsed') === 'true'
-    : true
-)
+// Barra lateral plegada o no: en una cookie para que el servidor pinte lo mismo que el navegador
+// (con localStorage el servidor no lo sabía y la hidratación no coincidía).
+const collapsedCookie = useCookie<boolean | null>('sidebarCollapsed', { default: () => null, maxAge: 60 * 60 * 24 * 365, sameSite: 'lax' })
+const hadCollapsedCookie = collapsedCookie.value !== null
+const collapsed = ref(collapsedCookie.value ?? true)
 const { checkAuthority } = useSAPAuth()
 
 // Proporcionamos el estado del sidebar a las páginas hijas
@@ -113,12 +112,13 @@ const toggleSidebar = () => {
 }
 provide('toggleSidebar', toggleSidebar)
 
-// Persistir cambios de collapsed en localStorage inmediatamente
 watch(collapsed, (newVal) => {
-  if (typeof window !== 'undefined' && localStorage) {
-    localStorage.setItem('sidebarCollapsed', String(newVal))
-  }
+  collapsedCookie.value = newVal
 })
+
+const onToggleSidebarEvent = () => {
+  collapsed.value = !collapsed.value
+}
 
 onMounted(() => {
   if (intervalId) clearInterval(intervalId)
@@ -140,10 +140,15 @@ onMounted(() => {
     void refreshSessions()
   }, config.public.intervaloTiempoSesiones)
 
+  // Preferencia guardada antes en localStorage: se aplica una vez, ya hidratada la página, y pasa a la cookie.
+  if (!hadCollapsedCookie) {
+    const legacy = localStorage.getItem('sidebarCollapsed')
+    if (legacy !== null) collapsed.value = legacy === 'true'
+    localStorage.removeItem('sidebarCollapsed')
+  }
+
   // Escuchar evento para togglear el sidebar desde las páginas
-  window.addEventListener('toggle-sidebar', () => {
-    collapsed.value = !collapsed.value
-  })
+  window.addEventListener('toggle-sidebar', onToggleSidebarEvent)
 })
 
 onUnmounted(() => {
@@ -154,11 +159,13 @@ onUnmounted(() => {
       console.log('🧹 [LAYOUT] Temporizador de sesiones destruido.')
     }
   }
-  window.removeEventListener('toggle-sidebar', () => {})
+  window.removeEventListener('toggle-sidebar', onToggleSidebarEvent)
 })
 // El servidor ya devuelve solo los elementos visibles para el usuario (o, sin sesión, los que no tienen objeto).
+// Al hidratar se usa el menú que ya pintó el servidor (si no, el navegador empieza con el menú vacío y no
+// coincide con el HTML); en cualquier otro momento se pide de nuevo, para no quedarse con un menú viejo.
 const { data: dbMenuResponse, refresh: refreshMenu } = await useFetch<CustomNavigationItem[][]>('/api/admin/menu-items', {
-  getCachedData: () => undefined
+  getCachedData: (key, nuxtApp) => nuxtApp.isHydrating ? nuxtApp.payload.data[key] : undefined
 })
 
 // Al iniciar o cerrar sesión cambia lo que se puede ver: recargamos el menú.
@@ -222,6 +229,13 @@ function processMenuItems(items: CustomNavigationItem[]): NavigationMenuItem[] {
     // Procesamos recursivamente también los hijos (children) mapeados de la tabla
     if (item.children) {
       processedItem.children = processMenuItems(item.children)
+
+      // Un padre sin URL propia con un solo hijo visible no aporta nada: se muestra el hijo en su lugar
+      // (con el icono del padre si el hijo no tiene). Con URL propia el padre se queda, porque es una página.
+      const [unicoHijo] = processedItem.children
+      if (!item.to && processedItem.children.length === 1 && unicoHijo) {
+        return [{ ...unicoHijo, icon: unicoHijo.icon || processedItem.icon }]
+      }
 
       // Un padre sin URL lleva al primer hijo (o nieto) autorizado que tenga URL.
       // Sin type 'trigger', Nuxt UI hace del padre un enlace y deja la flecha para desplegar.
