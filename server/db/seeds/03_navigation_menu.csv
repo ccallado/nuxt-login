@@ -23,3 +23,5 @@
 "27","Clientes",,"/clientes","CLIENTE","02",,,"false","80"
 "28","Clientes",,"/clientes","CLIENTE","01",,"27","false","810"
 "29","Drizzle Studio","i-lucide-database","https://local.drizzle.studio/","ADMIN","01",,"5","true","58"
+"31","Crear página","i-lucide-file-plus","/admin/paginas/page-creator","ADMIN","01",,"16","true","572"
+"35","Asignar clientes","i-lucide-user-check","/asignar-clientes","CLIENTE","01",,"27","false","860"
