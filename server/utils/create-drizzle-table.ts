@@ -141,6 +141,8 @@ function buildSchemaSource(
 ) {
   const symbol = `table_${tableName}`
   const imports = new Map<string, string>()
+  // Solo se importan los tipos de pg-core que usa la tabla (si no, lint falla por imports sin usar).
+  const pgCoreTypes = new Set(['pgTable', 'serial'])
   const columnDefinitions = [
     `  id: serial('id').primaryKey()`
   ]
@@ -149,7 +151,9 @@ function buildSchemaSource(
     if (column.name === 'id') continue
 
     const type = column.type === 'foreignkey' ? 'integer' : column.type
-    let definition = `[${JSON.stringify(column.name)}]: ${type}('${column.name}')`
+    pgCoreTypes.add(type)
+    // El nombre ya viene validado (letras, números y _), así que va entre comillas simples sin escapar.
+    let definition = `['${column.name}']: ${type}('${column.name}')`
     if (column.type === 'foreignkey' && column.references) {
       const target = schemaTables.get(column.references.table)
       const targetColumn = target && Object.entries(target.columns)
@@ -163,7 +167,7 @@ function buildSchemaSource(
         `import { ${target.exportName} as ${alias} } from '${schemaImportPath(rootDir, target.sourceFile)}'`,
         alias
       )
-      definition += `.references(() => ${alias}[${JSON.stringify(targetColumn[0])}])`
+      definition += `.references(() => ${alias}['${targetColumn[0]}'])`
     }
 
     if (column.notNull) {
@@ -179,7 +183,7 @@ function buildSchemaSource(
 
   return [
     generatedFileMarker,
-    `import { boolean, integer, pgTable, serial, text, timestamp } from 'drizzle-orm/pg-core'`,
+    `import { ${[...pgCoreTypes].sort().join(', ')} } from 'drizzle-orm/pg-core'`,
     ...imports.keys(),
     '',
     `export const ${symbol} = pgTable('${tableName}', {`,
@@ -196,7 +200,7 @@ function buildZodSource(tableName: string) {
     generatedFileMarker,
     `import { createInsertSchema, createSelectSchema } from 'drizzle-zod'`,
     `import { ${symbol} } from '#server/db/schema/${tableName}'`,
-    `import { z } from 'zod'`,
+    `import type { z } from 'zod'`,
     '',
     `export const ${schemaName}InsertSchema = createInsertSchema(${symbol})`,
     `export const ${schemaName}SelectSchema = createSelectSchema(${symbol})`,
