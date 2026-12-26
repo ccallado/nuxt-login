@@ -4,51 +4,10 @@ definePageMeta({
 })
 
 const productos = [
-  {
-    nombre: 'Plan Ahorro Futuro',
-    icono: 'i-lucide-piggy-bank',
-    color: 'blue',
-    descripcion: 'Cuenta de ahorro a plazo fijo con interés garantizado y capital protegido. Ideal para metas a corto y medio plazo.',
-    rentabilidad: '3,5 % TAE',
-    plazo: '12 a 60 meses',
-    aporteMinimo: '1.000 €',
-    detalles: [
-      'Interés anual garantizado',
-      'Sin comisiones de mantenimiento',
-      'Disponibilidad total al vencimiento',
-      'Cobertura del FGD hasta 100.000 €'
-    ]
-  },
-  {
-    nombre: 'Fondo Inversión Global',
-    icono: 'i-lucide-globe',
-    color: 'green',
-    descripcion: 'Fondo de inversión diversificado que combina renta variable y renta fija internacional. Gestión activa profesional.',
-    rentabilidad: '6,8 % TIR (promedio 5 años)',
-    plazo: 'Sin plazo mínimo',
-    aporteMinimo: '5.000 €',
-    detalles: [
-      'Diversificación global por activos y geografías',
-      'Gestión activa por expertos',
-      'Posible rescate parcial en cualquier momento',
-      'Fiscalidad preferente en traspasos entre fondos'
-    ]
-  },
-  {
-    nombre: 'Seguro Retiro Plus',
-    icono: 'i-lucide-shield-check',
-    color: 'purple',
-    descripcion: 'Plan de pensiones individual con cobertura de vida e invalidez. Diseñado para complementar tu jubilación pública.',
-    rentabilidad: '4,2 % estimado',
-    plazo: 'Hasta la edad de jubilación',
-    aporteMinimo: '100 €/mes',
-    detalles: [
-      'Aportaciones deducibles en el IRPF',
-      'Cobertura de vida e invalidez incluida',
-      'Opción de renta vitalicia o capital al cobro',
-      'Cambios de perfil de riesgo sin coste'
-    ]
-  }
+  { nombre: 'Hypocampos', compania: 'Ilyas Butchers', icono: 'i-lucide-fish' },
+  { nombre: 'Renta 12', compania: 'Inversus Capital', icono: 'i-lucide-piggy-bank' },
+  { nombre: 'Marketing', compania: 'Make & Mark', icono: 'i-lucide-megaphone' },
+  { nombre: 'Mintech', compania: 'Mintech', icono: 'i-lucide-cpu' }
 ]
 </script>
 
@@ -65,17 +24,17 @@ const productos = [
       <div class="px-4 sm:px-6 lg:px-8">
         <section class="py-20 lg:py-32 bg-white dark:bg-slate-900">
           <div class="text-center">
-            <span class="inline-flex items-center gap-2 px-3 py-1 rounded-full bg-green-100 dark:bg-green-900/30 text-green-700 dark:text-green-300 text-xs font-semibold uppercase tracking-wider mb-6">
-              <i
-                data-lucide="circle-check"
-                class="w-3 h-3"
-              />
-              Asesoramiento Financiero Certificado
-            </span>
-            <h1 class="text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight mb-6 text-slate-900 dark:text-white">
-              Tu futuro financiero,<br>
-              <span class="text-green-600">en buenas manos.</span>
-            </h1>
+            <div class="flex flex-col md:flex-row items-center justify-center gap-6 lg:gap-10 mb-6">
+              <img
+                src="/alae-horizonte.png"
+                alt="Alae Horizonte"
+                class="h-28 sm:h-36 lg:h-44 w-auto shrink-0 dark:bg-white dark:rounded-xl dark:p-2"
+              >
+              <h1 class="text-4xl sm:text-6xl lg:text-7xl font-bold tracking-tight text-slate-900 dark:text-white">
+                Tu futuro financiero,<br>
+                <span class="text-green-600">en buenas manos.</span>
+              </h1>
+            </div>
             <p class="text-lg sm:text-xl text-slate-600 dark:text-slate-400 mb-10 leading-relaxed">
               Te ayudo a tomar el control de tus ahorros e inversiones con un plan personalizado, transparente y adaptado a tus objetivos de vida.
             </p>
@@ -146,11 +105,11 @@ const productos = [
               Nuestros productos destacados
             </h2>
             <p class="text-lg text-slate-600 dark:text-slate-400">
-              Tres soluciones diseñadas para diferentes etapas y objetivos financieros.
+              Soluciones para diferentes etapas y objetivos financieros.
             </p>
           </div>
 
-          <div class="grid grid-cols-1 md:grid-cols-3 gap-8">
+          <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-8">
             <div
               v-for="(producto, index) in productos"
               :key="index"
@@ -160,57 +119,19 @@ const productos = [
                 class="overflow-hidden transition-all duration-300 hover:border-green-600/50 group-hover:border-green-600/50"
                 :ui="{ root: 'border-slate-200 dark:border-slate-700' }"
               >
-                <template #header>
-                  <div class="flex items-center justify-between p-6">
-                    <div
-                      class="w-12 h-12 rounded-xl flex items-center justify-center"
-                      :class="producto.color === 'blue' ? 'bg-blue-100 dark:bg-blue-900/30 text-blue-600 dark:text-blue-400' : producto.color === 'green' ? 'bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400' : 'bg-purple-100 dark:bg-purple-900/30 text-purple-600 dark:text-purple-400'"
-                    >
-                      <i
-                        :data-lucide="producto.icono"
-                        class="w-6 h-6"
-                      />
-                    </div>
-                    <span
-                      class="px-2.5 py-1 rounded-full text-xs font-semibold bg-slate-100 dark:bg-slate-800 text-slate-600 dark:text-slate-400"
-                    >
-                      {{ producto.rentabilidad }}
-                    </span>
-                  </div>
-                </template>
-
                 <div class="p-6">
-                  <h3 class="text-xl font-bold text-slate-900 dark:text-white mb-3">
+                  <div class="w-12 h-12 rounded-xl flex items-center justify-center mb-4 bg-green-100 dark:bg-green-900/30 text-green-600 dark:text-green-400">
+                    <UIcon
+                      :name="producto.icono"
+                      class="w-6 h-6"
+                    />
+                  </div>
+                  <h3 class="text-xl font-bold text-slate-900 dark:text-white mb-1">
                     {{ producto.nombre }}
                   </h3>
-                  <p class="text-slate-600 dark:text-slate-400 text-sm leading-relaxed mb-6">
-                    {{ producto.descripcion }}
+                  <p class="text-sm text-slate-600 dark:text-slate-400">
+                    {{ producto.compania }}
                   </p>
-
-                  <div class="space-y-3 mb-6">
-                    <div
-                      v-for="(detalle, dIndex) in producto.detalles"
-                      :key="dIndex"
-                      class="flex items-start gap-2 text-sm text-slate-600 dark:text-slate-400"
-                    >
-                      <i
-                        data-lucide="chevron-right"
-                        class="w-4 h-4 mt-0.5 shrink-0 text-green-600"
-                      />
-                      <span>{{ detalle }}</span>
-                    </div>
-                  </div>
-
-                  <div class="border-t border-slate-100 dark:border-slate-800 pt-6">
-                    <div class="flex items-baseline gap-1 mb-1">
-                      <span class="text-sm font-semibold text-slate-500 dark:text-slate-400">Aporte mínimo</span>
-                      <span class="text-base font-bold text-slate-900 dark:text-white">{{ producto.aporteMinimo }}</span>
-                    </div>
-                    <div class="flex items-baseline gap-1">
-                      <span class="text-sm font-semibold text-slate-500 dark:text-slate-400">Plazo</span>
-                      <span class="text-sm text-slate-900 dark:text-slate-100">{{ producto.plazo }}</span>
-                    </div>
-                  </div>
                 </div>
 
                 <template #footer>
