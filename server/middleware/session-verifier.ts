@@ -51,7 +51,7 @@ export default defineEventHandler(async (event) => {
 
       throw createError({
         statusCode: 401,
-        statusMessage: 'Tu sesión fue cerrada. Inicia sesión de nuevo.'
+        message: 'Tu sesión fue cerrada. Inicia sesión de nuevo.'
       })
     }
 
@@ -60,6 +60,6 @@ export default defineEventHandler(async (event) => {
 
   // Sin sesión: solo se permiten las páginas y los endpoints públicos.
   if (!isPublicPath) {
-    throw createError({ statusCode: 401, statusMessage: 'Debes iniciar sesión.' })
+    throw createError({ statusCode: 401, message: 'Debes iniciar sesión.' })
   }
 })

@@ -1,10 +1,13 @@
 // server/plugins/migrations.ts
-// ◄— `db` es una variable auto-importada globalmente por Nitro (registrada por @nuxthub/core
-// mediante `addServerImports({ name: 'db', from: '@nuxthub/db' })`), así que NO se importa aquí.
-// El cliente Drizzle real usa el driver 'postgres-js', por lo que el migrador correcto
-// es 'drizzle-orm/postgres-js/migrator' (no 'node-postgres').
+// Producción: aplica las migraciones al arrancar y carga los datos iniciales (tarea seed).
+// En desarrollo las aplica @nuxthub/core (applyMigrationsDuringDev); en nuxt.config.ts
+// applyMigrationsDuringBuild está desactivado, así que este plugin es quien las aplica al desplegar.
+//
+// `db` lo auto-importa Nitro (@nuxthub/core). El driver es postgres-js, de ahí el migrador de postgres-js.
+import { sql } from 'drizzle-orm'
 import { migrate } from 'drizzle-orm/postgres-js/migrator'
 
+const MIGRATIONS_FOLDER = './server/db/migrations/postgresql'
 const MAX_RETRIES = 15
 const RETRY_DELAY_MS = 3000
 
@@ -12,35 +15,67 @@ function sleep(ms: number): Promise<void> {
   return new Promise(resolve => setTimeout(resolve, ms))
 }
 
+/**
+ * Mensaje corto de un error: la causa de PostgreSQL si la hay. Los errores de Drizzle incluyen
+ * la consulta con sus parámetros (correos, hashes de contraseña…), que no deben acabar en los registros.
+ */
+function shortError(error: unknown): string {
+  const cause = (error as { cause?: unknown })?.cause
+  const { message } = errorInfo(cause ?? error)
+  return message.split('\n')[0] || 'Error desconocido'
+}
+
+async function usersTableExists() {
+  const [row] = await db.execute(sql`SELECT to_regclass('public.users') IS NOT NULL AS exists`) as unknown as { exists: boolean }[]
+  return Boolean(row?.exists)
+}
+
+/**
+ * Aplica las migraciones. Si el registro de Drizzle (drizzle.__drizzle_migrations) las da por aplicadas
+ * pero faltan las tablas (porque se borraron a mano), borra ese registro y las vuelve a aplicar:
+ * son idempotentes (IF NOT EXISTS) y no tocan las tablas que ya existen.
+ */
+async function applyMigrations() {
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER })
+  if (await usersTableExists()) return
+
+  console.warn('⚠️ El registro de migraciones las da por aplicadas, pero falta la tabla "users". Se vuelven a aplicar.')
+  await db.execute(sql`DELETE FROM drizzle.__drizzle_migrations`)
+  await migrate(db, { migrationsFolder: MIGRATIONS_FOLDER })
+
+  if (!(await usersTableExists())) {
+    throw new Error('Tras volver a aplicar las migraciones sigue sin existir la tabla "users". Revisa la base de datos.')
+  }
+}
+
 export default defineNitroPlugin(async () => {
-  // @nuxthub/core ya aplica las migraciones automáticamente en modo desarrollo
-  // (applyMigrationsDuringDev). Como en nuxt.config.ts tenemos
-  // applyMigrationsDuringBuild: false (para evitar el error de build en Vercel),
-  // este plugin se encarga de aplicarlas en producción al arrancar el servidor.
   if (import.meta.dev) return
 
-  let lastError: unknown = null
-
-  for (let attempt = 1; attempt <= MAX_RETRIES; attempt++) {
+  // 1. Migraciones, con reintentos: al arrancar con docker compose la base de datos puede tardar en aceptar conexiones.
+  let migrated = false
+  for (let attempt = 1; attempt <= MAX_RETRIES && !migrated; attempt++) {
     try {
       console.log(`⏳ Aplicando migraciones pendientes en PostgreSQL... (intento ${attempt}/${MAX_RETRIES})`)
-      // La carpeta real generada por drizzle-kit es 'server/db/migrations/postgresql'
-      await migrate(db, { migrationsFolder: './server/db/migrations/postgresql' })
+      await applyMigrations()
       console.log('✅ Migraciones aplicadas con éxito.')
-
-      console.log('🌱 Ejecutando seed inicial...')
-      const { result } = await runTask('seed')
-      console.log('✅ Seed completado:', result)
-      return
+      migrated = true
     } catch (error) {
-      lastError = error
-      console.error(`❌ Error aplicando migraciones (intento ${attempt}/${MAX_RETRIES}):`, error)
-      if (attempt < MAX_RETRIES) {
-        console.log(`⏳ Reintentando en ${RETRY_DELAY_MS / 1000}s...`)
-        await sleep(RETRY_DELAY_MS)
-      }
+      console.error(`❌ Error aplicando migraciones (intento ${attempt}/${MAX_RETRIES}): ${shortError(error)}`)
+      if (attempt < MAX_RETRIES) await sleep(RETRY_DELAY_MS)
     }
   }
 
-  console.error('💥 No se pudieron aplicar las migraciones después de varios intentos. Último error:', lastError)
+  if (!migrated) {
+    console.error('💥 No se pudieron aplicar las migraciones después de varios intentos.')
+    return
+  }
+
+  // 2. Datos iniciales (una sola vez: reintentar no arregla un error en los CSV).
+  try {
+    console.log('🌱 Ejecutando seed inicial...')
+    const { result } = await runTask('seed')
+    console.log('✅ Seed completado:', result)
+  } catch (error) {
+    console.error(`❌ Error en el seed inicial: ${shortError(error)}`)
+  }
 })

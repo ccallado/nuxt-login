@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
     console.error('❌ Error en conteo rápido de sesiones:', error)
     throw createError({
       statusCode: 500,
-      statusMessage: 'No se pudo actualizar el conteo de sesiones',
+      message: 'No se pudo actualizar el conteo de sesiones',
       cause: error
     })
   }
