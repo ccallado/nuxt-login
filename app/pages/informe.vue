@@ -12,11 +12,26 @@ const { data, status, error } = await useFetch('/api/informe', {
   default: () => ({ reports: [] })
 })
 
-const selectedClientId = ref('')
+// Cliente elegido: el de la URL (?clienteId=…, por ejemplo desde un botón de formulario) o el selector.
+const clienteIdDeRuta = () => {
+  const value = route.query.clienteId
+  return typeof value === 'string' ? value : ''
+}
+const selectedClientId = ref(clienteIdDeRuta())
+watch(() => route.query.clienteId, () => {
+  selectedClientId.value = clienteIdDeRuta()
+})
+
 const reports = computed(() => data.value?.reports ?? [])
 const report = computed(() =>
   reports.value.find(item => item.cliente.idCliente === selectedClientId.value)
   ?? reports.value[0]
+)
+// Se pidió un cliente que este usuario no tiene asociado: se avisa en lugar de mostrar otro sin decir nada.
+const clienteNoDisponible = computed(() =>
+  Boolean(selectedClientId.value)
+  && reports.value.length > 0
+  && !reports.value.some(item => item.cliente.idCliente === selectedClientId.value)
 )
 
 const currency = new Intl.NumberFormat('es-ES', {
@@ -282,15 +297,30 @@ const imprimirInforme = () => {
     grow
     class="report-panel flex min-h-0 w-full min-w-0 flex-col overflow-y-auto bg-transparent"
   >
+    <!-- Misma cabecera que el resto de páginas: miga de pan, Volver atrás y submenú del grupo -->
+    <UDashboardNavbar>
+      <template #left>
+        <UDashboardSidebarCollapse />
+        <AppBreadcrumb current-label="Informe de inversiones" />
+      </template>
+      <template #right>
+        <!-- Destino calculado a partir del menú lateral (ver server/api/admin/menu-back.get.ts) -->
+        <BackButton :current-path="route.path" />
+      </template>
+    </UDashboardNavbar>
+    <UDashboardToolbar class="overflow-visible">
+      <template #left>
+        <SubMenuDinamico />
+      </template>
+    </UDashboardToolbar>
+
     <main class="report-page">
       <header class="page-actions">
         <div>
           <h1>Informe de inversiones</h1>
-          <p>Resumen de la situación y movimientos del cliente asociado a tu usuario.</p>
+          <p>Resumen de la situación y movimientos del cliente.</p>
         </div>
         <div class="action-buttons">
-          <!-- Destino calculado a partir del menú lateral (ver server/api/admin/menu-back.get.ts) -->
-          <BackButton :current-path="route.path" />
           <label
             v-if="reports.length > 1"
             class="client-picker"
@@ -316,9 +346,19 @@ const imprimirInforme = () => {
       </header>
 
       <UAlert
+        v-if="clienteNoDisponible"
+        title="Cliente no disponible"
+        :description="`El cliente ${selectedClientId} no está disponible para tu usuario. Se muestra otro cliente.`"
+        icon="i-lucide-triangle-alert"
+        color="warning"
+        variant="subtle"
+        class="mb-4"
+      />
+
+      <UAlert
         v-if="status === 'pending'"
         title="Cargando informe"
-        description="Estamos consultando los datos del cliente asociado a tu usuario."
+        description="Estamos consultando los datos de los clientes."
         icon="i-lucide-loader-circle"
         color="neutral"
         variant="subtle"

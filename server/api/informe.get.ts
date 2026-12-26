@@ -7,11 +7,13 @@ import {
 } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
-  const session = await getUserSession(event)
-  const userId = session?.user?.id
+  const user = await requireSessionUser(event)
 
-  if (!userId) {
-    throw createError({ statusCode: 401, message: 'Debes iniciar sesión para consultar el informe.' })
+  // CLIENTE 01 (o '*'): informe de todos los clientes. CLIENTE 03: solo los asociados al usuario
+  // (usuarios_clientes). Sin ninguna de las dos, nada: la página exige lo mismo en el navegador.
+  const seeAllClients = hasAuthority(user, 'CLIENTE', '01')
+  if (!seeAllClients && !hasAuthority(user, 'CLIENTE', '03')) {
+    throw createError({ statusCode: 403, message: 'No tienes permiso para consultar el informe de inversiones.' })
   }
 
   const query = getQuery(event)
@@ -21,25 +23,31 @@ export default defineEventHandler(async (event) => {
     throw createError({ statusCode: 400, message: 'El identificador del cliente no es válido.' })
   }
 
-  const clientLinks = await db
-    .select({ cliente: clientes })
-    .from(usuariosClientes)
-    .innerJoin(clientes, eq(usuariosClientes.idCliente, clientes.idCliente))
-    .where(selectedClientId
-      ? and(
-          eq(usuariosClientes.userId, userId),
-          eq(usuariosClientes.idCliente, selectedClientId)
+  const clientLinks = seeAllClients
+    ? await db
+        .select({ cliente: clientes })
+        .from(clientes)
+        .where(selectedClientId ? eq(clientes.idCliente, selectedClientId) : undefined)
+        .orderBy(asc(clientes.titular1))
+    : await db
+        .select({ cliente: clientes })
+        .from(usuariosClientes)
+        .innerJoin(clientes, eq(usuariosClientes.idCliente, clientes.idCliente))
+        .where(selectedClientId
+          ? and(
+              eq(usuariosClientes.userId, user.id),
+              eq(usuariosClientes.idCliente, selectedClientId)
+            )
+          : eq(usuariosClientes.userId, user.id)
         )
-      : eq(usuariosClientes.userId, userId)
-    )
-    .orderBy(asc(clientes.titular1))
+        .orderBy(asc(clientes.titular1))
 
   if (clientLinks.length === 0) {
     throw createError({
       statusCode: 404,
       message: selectedClientId
-        ? 'No tienes acceso a ese cliente.'
-        : 'Tu usuario no tiene ningún cliente asociado para generar el informe.'
+        ? (seeAllClients ? 'Ese cliente no existe.' : 'No tienes acceso a ese cliente.')
+        : (seeAllClients ? 'No hay clientes para generar el informe.' : 'Tu usuario no tiene ningún cliente asociado para generar el informe.')
     })
   }
 
