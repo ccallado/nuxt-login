@@ -8,6 +8,7 @@ import { reactive, computed, watch, ref } from 'vue'
 import type { FormButton } from '#shared/utils/form-macros'
 import { FK_DEFAULT_SEPARATOR, FK_DISPLAY_VALUE, fkDisplayFields } from '#shared/utils/fk-display'
 import { columnSpans, isContentBlockType } from '#shared/utils/page-blocks'
+import { isDataViewBlockType } from '#shared/utils/data-views'
 // import UserSelect from '~/components/UserSelect.vue'
 
 const route = useRoute()
@@ -26,6 +27,8 @@ const slugString = computed(() => {
 // 2. Traer el JSON estructurado desde tu API conectada a Drizzle y PostgreSQL
 // useRequestFetch reenvía las cookies de sesión cuando la página se renderiza en el servidor.
 const requestFetch = useRequestFetch()
+// Bloqueo del registro mientras un formulario está en modo modificar (composables/useBloqueos.ts).
+const bloqueos = useBloqueos()
 const { data: pageData, error } = await useAsyncData(
   `page-${slugString.value}`,
   () =>
@@ -57,6 +60,10 @@ const formStates = reactive<Record<string, Record<string, any>>>({})
 const loadedKeyByBlock = reactive<Record<string, string | number | undefined>>({})
 // Clave primaria de cada tabla (la devuelve /api/db/query): id, id_cliente, id_contrato…
 const tablePks = reactive<Record<string, string | null>>({})
+// Borrado lógico (server/utils/borrado-logico.ts): tablas que marcan para borrar en vez de eliminar
+// y si el registro cargado en cada formulario está marcado para borrar.
+const tablasBorradoLogico = reactive<Record<string, boolean>>({})
+const marcadoByBlock = reactive<Record<string, boolean>>({})
 const dataRows = reactive<Record<string, any[]>>({})
 const selectedColumnsMap = reactive<Record<string, string[]>>({})
 const tableUserFields = reactive<Record<string, string[]>>({})
@@ -77,6 +84,17 @@ const editModeByBlock = reactive<Record<string, FormMode | undefined>>({})
 // 01 crear, 02 modificar, 04 borrar, '*' todos. Con solo 03 el formulario es de consulta.
 // El servidor aplica la misma regla al guardar o borrar.
 const formPerms = computed(() => getFormPermissions(user.value?.authorizations, pageData.value?.meta))
+// Borrar del todo un registro marcado para borrar: solo administración (el servidor lo vuelve a comprobar).
+const esAdmin = computed(() => matchesAuthority(user.value?.authorizations, 'ADMIN', '01'))
+
+// Columnas de auditoría (server/db/auditoria.ts): las rellena la base de datos, no se editan en el formulario;
+// se ven en su propia sección de solo lectura (RegistroAuditoria).
+// También la marca de borrado lógico (fecha_borrado, borrado_por): se pone al borrar, no a mano.
+const AUDIT_FIELDS = new Set(['creado_por', 'fecha_creacion', 'modificado_por', 'fecha_modificacion', 'fecha_borrado', 'borrado_por'])
+const AUDIT_USER_FIELDS = ['creado_por', 'modificado_por', 'borrado_por']
+function camposFormulario(block: any): any[] {
+  return (block.fields || []).filter((field: any) => !AUDIT_FIELDS.has(field?.id))
+}
 
 function isEditMode(block: any) {
   return Boolean(editModeByBlock[block.id])
@@ -85,8 +103,10 @@ function isEditMode(block: any) {
 function salirDeEdicion(block?: any) {
   if (block) {
     editModeByBlock[block.id] = undefined
+    void bloqueos.liberar(block.id)
     return
   }
+  void bloqueos.liberar()
   Object.keys(editModeByBlock).forEach((key) => {
     editModeByBlock[key] = undefined
   })
@@ -151,6 +171,7 @@ function limpiarFormulario(block: any) {
     state[key] = null
   })
   loadedKeyByBlock[block.id] = undefined
+  marcadoByBlock[block.id] = false
 }
 
 function hayRegistroSeleccionado(block: any) {
@@ -159,16 +180,21 @@ function hayRegistroSeleccionado(block: any) {
 }
 
 // Guarda la clave primaria de una tabla a partir de la respuesta de /api/db/query.
-function registrarPk(table: string, res: { primaryKey?: string | null, foreignKeys?: Record<string, unknown> } | null | undefined) {
+function registrarPk(table: string, res: { primaryKey?: string | null, foreignKeys?: Record<string, unknown>, borradoLogico?: boolean } | null | undefined) {
   if (!table || !res) return
   if ('primaryKey' in res) tablePks[table] = res.primaryKey ?? null
+  if ('borradoLogico' in res) tablasBorradoLogico[table] = Boolean(res.borradoLogico)
   if (res.foreignKeys) {
     const foreignKeys = Object.fromEntries(Object.entries(res.foreignKeys).filter(([, fk]) => (
       typeof fk === 'object' && fk !== null && 'table' in fk && 'column' in fk
     ))) as Record<string, ForeignKeyInfo>
     tableForeignKeys[table] = foreignKeys
     // Las que apuntan a users usan el desplegable de usuarios (lista filtrada por /api/db/users-list).
-    tableUserFields[table] = Object.entries(foreignKeys).filter(([, fk]) => fk.table === 'users').map(([field]) => field)
+    // creado_por y modificado_por (auditoría) también son usuarios: las tablas muestran su correo.
+    tableUserFields[table] = [
+      ...Object.entries(foreignKeys).filter(([, fk]) => fk.table === 'users').map(([field]) => field),
+      ...AUDIT_USER_FIELDS
+    ]
   }
 }
 
@@ -259,6 +285,7 @@ function cargarFilaEnFormulario(block: any, row: any) {
 
   const pk = tablePks[formTable(block)]
   loadedKeyByBlock[block.id] = pk ? row[pk] ?? undefined : undefined
+  marcadoByBlock[block.id] = Boolean(row.fecha_borrado)
 }
 
 // URL de guardado del formulario: su apiPut (/api/db/save-form?table=...) o la tabla del bloque.
@@ -272,12 +299,14 @@ function crearNuevoRegistro(block: any) {
   editModeByBlock[block.id] = 'create'
 }
 
-function modificarRegistro(block: any) {
+async function modificarRegistro(block: any) {
   if (!hayRegistroSeleccionado(block)) {
     toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para modificarla.', color: 'warning' })
     return
   }
   salirDeEdicion()
+  // Si otra sesión tiene el registro, avisa de quién, en qué sesión y desde cuándo, y sigue en consulta.
+  if (!await bloqueos.tomar(block.id, formTable(block), String(loadedKeyByBlock[block.id]))) return
   editModeByBlock[block.id] = 'update'
 }
 
@@ -286,24 +315,69 @@ async function borrarRegistro(block: any) {
     toast.add({ title: 'Selecciona un registro', description: 'Elige una fila de la tabla para borrarla.', color: 'warning' })
     return
   }
-  if (!window.confirm('¿Seguro que quieres borrar este registro?')) return
+  // Tablas con borrado lógico: el registro (y lo que depende de él) se marca y se puede recuperar.
+  const logico = tablasBorradoLogico[formTable(block)]
+  const pregunta = logico
+    ? '¿Marcar este registro para borrar? También se marcarán los registros que dependen de él. Podrás recuperarlo desde el listado con el pin «Marcados para borrar».'
+    : '¿Seguro que quieres borrar este registro?'
+  if (!window.confirm(pregunta)) return
 
   try {
-    await requestFetch(urlFormulario(block), {
+    const res = await requestFetch<{ message?: string }>(urlFormulario(block), {
       method: 'DELETE',
       body: { id: loadedKeyByBlock[block.id] }
     })
-    toast.add({ title: 'Eliminado', description: 'Registro eliminado con éxito.', color: 'success' })
+    toast.add({ title: logico ? 'Marcado para borrar' : 'Eliminado', description: res?.message || 'Registro eliminado con éxito.', color: 'success' })
     limpiarFormulario(block)
     salirDeEdicion()
     await refrescarTablas()
   } catch (err) {
-    const status = (err as { statusCode?: number })?.statusCode
-    toast.add({
-      title: 'Error',
-      description: status === 403 ? 'No tienes permiso para borrar registros.' : 'No se pudo eliminar el registro.',
-      color: 'error'
+    avisarErrorBorrado(err, 'No se pudo eliminar el registro.')
+  }
+}
+
+// Mensaje de error de borrar o recuperar: el del servidor si lo explica (409: depende de otro registro…).
+function avisarErrorBorrado(err: unknown, porDefecto: string) {
+  if (bloqueos.avisarBloqueo(err)) return
+  const { statusCode, data } = (err ?? {}) as { statusCode?: number, data?: { message?: string } }
+  toast.add({
+    title: 'Error',
+    description: statusCode === 403 ? 'No tienes permiso para esta acción.' : statusCode === 409 && data?.message ? data.message : porDefecto,
+    color: 'error'
+  })
+}
+
+// Quita la marca de borrado al registro cargado y a lo que se marcó con él.
+async function recuperarRegistro(block: any) {
+  if (!hayRegistroSeleccionado(block)) return
+  const baseUrl = urlFormulario(block)
+  const url = `${baseUrl}${baseUrl.includes('?') ? '&' : '?'}id=${encodeURIComponent(String(loadedKeyByBlock[block.id]))}`
+  try {
+    const res = await requestFetch<{ message?: string }>(url, { method: 'PATCH' })
+    toast.add({ title: 'Recuperado', description: res?.message || 'Registro recuperado.', color: 'success' })
+    limpiarFormulario(block)
+    salirDeEdicion()
+    await refrescarTablas()
+  } catch (err) {
+    avisarErrorBorrado(err, 'No se pudo recuperar el registro.')
+  }
+}
+
+// Borra del todo un registro ya marcado para borrar (solo administración). No se puede deshacer.
+async function borrarDelTodoRegistro(block: any) {
+  if (!hayRegistroSeleccionado(block)) return
+  if (!window.confirm('¿Borrar del todo este registro? Se eliminará de la base de datos, con lo que dependa de él, y no se podrá recuperar.')) return
+  try {
+    await requestFetch(urlFormulario(block), {
+      method: 'DELETE',
+      body: { id: loadedKeyByBlock[block.id], definitivo: true }
     })
+    toast.add({ title: 'Borrado del todo', description: 'El registro se ha eliminado de la base de datos.', color: 'success' })
+    limpiarFormulario(block)
+    salirDeEdicion()
+    await refrescarTablas()
+  } catch (err) {
+    avisarErrorBorrado(err, 'No se pudo borrar el registro.')
   }
 }
 
@@ -340,7 +414,7 @@ async function ejecutarBoton(block: any, button: FormButton) {
 
 function isUserReferenceField(fieldId: string, tableName?: string) {
   const fieldName = fieldId.toLowerCase()
-  const knownUserFields = ['propietarioid', 'creadaporid', 'modificadoporid']
+  const knownUserFields = ['propietarioid', 'creado_por', 'modificado_por']
 
   return knownUserFields.includes(fieldName)
     || Boolean(tableName && tableUserFields[tableName]?.includes(fieldId))
@@ -410,7 +484,7 @@ watch(pageData, async (newPage) => {
     if (block.type === 'dynamic-table' && block.tableName && !dataRows[block.id]) {
       try {
         dataRows[block.id] = []
-        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown>, primaryKey?: string | null }>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
+        const res = await requestFetch<{ rows: any[], foreignKeys: Record<string, unknown>, primaryKey?: string | null }>(`/api/db/query?table=${encodeURIComponent(block.tableName)}&borrados=1`)
         if (res) {
           registrarPk(block.tableName, res)
           dataRows[block.id] = res.rows
@@ -533,7 +607,7 @@ const updateColumnVisibility = (blockId: string, selectedIds: string[]) => {
 async function refrescarTablas() {
   async function refrescarTablaDinamica(block: any) {
     if (block.type === 'dynamic-table' && block.tableName) {
-      const res = await requestFetch<any>(`/api/db/query?table=${encodeURIComponent(block.tableName)}`)
+      const res = await requestFetch<any>(`/api/db/query?table=${encodeURIComponent(block.tableName)}&borrados=1`)
       if (res) {
         registrarPk(block.tableName, res)
         dataRows[block.id] = res.rows || []
@@ -601,6 +675,7 @@ async function onSubmit(_event: FormSubmitEvent<any>, block: any) {
     await refrescarTablas()
     await refreshSession()
   } catch (err) {
+    if (bloqueos.avisarBloqueo(err)) return
     const status = (err as { statusCode?: number })?.statusCode
     toast.add({
       title: 'Error',
@@ -712,9 +787,11 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
       </div>
 
       <!-- 3. RENDERIZADO PRINCIPAL DE BLOQUES -->
+      <!-- data-print-area: lo que imprime el botón del bloque «Selector de registro» -->
       <div
         v-else-if="pageData"
         class="p-6 space-y-8"
+        data-print-area
       >
         <ClientOnly>
           <div
@@ -749,7 +826,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                   />
                   <!-- ACTVT 02 (o '*'): Modificar el registro seleccionado -->
                   <UButton
-                    v-if="formPerms.update && !isEditMode(block)"
+                    v-if="formPerms.update && !isEditMode(block) && !marcadoByBlock[block.id]"
                     label="Modificar"
                     color="primary"
                     variant="outline"
@@ -760,7 +837,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                   />
                   <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
                   <UButton
-                    v-if="formPerms.delete && !isEditMode(block)"
+                    v-if="formPerms.delete && !isEditMode(block) && !marcadoByBlock[block.id]"
                     label="Borrar"
                     color="error"
                     variant="outline"
@@ -768,6 +845,39 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                     class="w-fit"
                     :disabled="!hayRegistroSeleccionado(block)"
                     @click="borrarRegistro(block)"
+                  />
+                  <!-- Registro marcado para borrar: se recupera (ACTVT 04) o, solo ADMIN, se borra del todo -->
+                  <template v-if="marcadoByBlock[block.id] && !isEditMode(block)">
+                    <UBadge
+                      label="Marcado para borrar"
+                      color="error"
+                      variant="subtle"
+                      icon="i-lucide-trash"
+                    />
+                    <UButton
+                      v-if="formPerms.delete"
+                      label="Recuperar"
+                      color="primary"
+                      variant="soft"
+                      icon="i-lucide-undo-2"
+                      class="w-fit"
+                      @click="recuperarRegistro(block)"
+                    />
+                    <UButton
+                      v-if="esAdmin"
+                      label="Borrar del todo"
+                      color="error"
+                      icon="i-lucide-trash-2"
+                      class="w-fit"
+                      @click="borrarDelTodoRegistro(block)"
+                    />
+                  </template>
+                  <!-- Histórico de modificaciones del registro cargado -->
+                  <RegistroHistorial
+                    v-if="!isEditMode(block) && formTable(block)"
+                    :tabla="formTable(block)"
+                    :clave="loadedKeyByBlock[block.id]"
+                    :campos="block.fields"
                   />
                   <!-- Botones con acciones configurados en el creador de páginas -->
                   <template v-if="!isEditMode(block)">
@@ -813,7 +923,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                 <!-- ◄— CAMBIO CLAVE: Creamos una malla (Grid) de 1 columna en móvil, 2 en tablets y 3 en monitores grandes -->
                 <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
                   <div
-                    v-for="field in block.fields || []"
+                    v-for="field in camposFormulario(block)"
                     :key="field.id"
                     :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
                   >
@@ -895,6 +1005,12 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                     </UFormField>
                   </div>
                 </div>
+                <!-- Auditoría del registro cargado: siempre de solo lectura -->
+                <RegistroAuditoria
+                  v-if="hayRegistroSeleccionado(block) && editModeByBlock[block.id] !== 'create'"
+                  :valores="stateFor(block)"
+                  :usuarios="listaUsuariosDB"
+                />
               </UPageCard>
             </UForm>
 
@@ -932,6 +1048,12 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
             <!-- COMPONENTE 3: PANEL DE INDICADORES (stat-cards) -->
             <StatCardsBlock
               v-else-if="block.type === 'stat-cards'"
+              :block="block"
+            />
+
+            <!-- BLOQUES GENÉRICOS DE DATOS: selector, ficha, tabla con totales, gráfico, fichas con detalle -->
+            <DataViewBlock
+              v-else-if="isDataViewBlockType(block.type)"
               :block="block"
             />
 
@@ -1032,6 +1154,10 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                     v-else-if="columnBlock.type === 'stat-cards'"
                     :block="columnBlock"
                   />
+                  <DataViewBlock
+                    v-else-if="isDataViewBlockType(columnBlock.type)"
+                    :block="columnBlock"
+                  />
                   <DynamicTableBlock
                     v-else-if="columnBlock.type === 'dynamic-table'"
                     :block="columnBlock"
@@ -1095,7 +1221,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                             />
                             <!-- ACTVT 02 (o '*'): Modificar el registro seleccionado -->
                             <UButton
-                              v-if="formPerms.update && !isEditMode(nestedBlock)"
+                              v-if="formPerms.update && !isEditMode(nestedBlock) && !marcadoByBlock[nestedBlock.id]"
                               label="Modificar"
                               color="primary"
                               variant="outline"
@@ -1106,7 +1232,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                             />
                             <!-- ACTVT 04 (o '*'): Borrar el registro seleccionado -->
                             <UButton
-                              v-if="formPerms.delete && !isEditMode(nestedBlock)"
+                              v-if="formPerms.delete && !isEditMode(nestedBlock) && !marcadoByBlock[nestedBlock.id]"
                               label="Borrar"
                               color="error"
                               variant="outline"
@@ -1114,6 +1240,39 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                               class="w-fit"
                               :disabled="!hayRegistroSeleccionado(nestedBlock)"
                               @click="borrarRegistro(nestedBlock)"
+                            />
+                            <!-- Registro marcado para borrar: se recupera (ACTVT 04) o, solo ADMIN, se borra del todo -->
+                            <template v-if="marcadoByBlock[nestedBlock.id] && !isEditMode(nestedBlock)">
+                              <UBadge
+                                label="Marcado para borrar"
+                                color="error"
+                                variant="subtle"
+                                icon="i-lucide-trash"
+                              />
+                              <UButton
+                                v-if="formPerms.delete"
+                                label="Recuperar"
+                                color="primary"
+                                variant="soft"
+                                icon="i-lucide-undo-2"
+                                class="w-fit"
+                                @click="recuperarRegistro(nestedBlock)"
+                              />
+                              <UButton
+                                v-if="esAdmin"
+                                label="Borrar del todo"
+                                color="error"
+                                icon="i-lucide-trash-2"
+                                class="w-fit"
+                                @click="borrarDelTodoRegistro(nestedBlock)"
+                              />
+                            </template>
+                            <!-- Histórico de modificaciones del registro cargado -->
+                            <RegistroHistorial
+                              v-if="!isEditMode(nestedBlock) && formTable(nestedBlock)"
+                              :tabla="formTable(nestedBlock)"
+                              :clave="loadedKeyByBlock[nestedBlock.id]"
+                              :campos="nestedBlock.fields"
                             />
                             <template v-if="!isEditMode(nestedBlock)">
                               <UButton
@@ -1156,7 +1315,7 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                         >
                           <div class="grid grid-cols-1 md:grid-cols-2 lg:grid-cols-3 gap-x-6 gap-y-4">
                             <div
-                              v-for="field in nestedBlock.fields || []"
+                              v-for="field in camposFormulario(nestedBlock)"
                               :key="field.id"
                               :class="field.type === 'textarea' ? 'md:col-span-2 lg:col-span-3' : ''"
                               class="w-full"
@@ -1227,6 +1386,12 @@ function cargarRegistroEnFormulario(tableBlock: any, row: any) {
                               </UFormField>
                             </div>
                           </div>
+                          <!-- Auditoría del registro cargado: siempre de solo lectura -->
+                          <RegistroAuditoria
+                            v-if="hayRegistroSeleccionado(nestedBlock) && editModeByBlock[nestedBlock.id] !== 'create'"
+                            :valores="stateFor(nestedBlock)"
+                            :usuarios="listaUsuariosDB"
+                          />
                         </UPageCard>
                       </UForm>
 

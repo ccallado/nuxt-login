@@ -5,7 +5,7 @@ import { PGlite } from '@electric-sql/pglite'
 import { drizzle } from 'drizzle-orm/pglite'
 import { sql, type SQL } from 'drizzle-orm'
 import saveForm from '../server/api/db/save-form'
-import { setDb, setRequest } from './helpers'
+import { loginAs, setDb, setRequest } from './helpers'
 
 const client = new PGlite()
 const pg = drizzle(client)
@@ -14,6 +14,8 @@ const db = { execute: async (query: SQL) => (await pg.execute(query)).rows }
 const rows = (query: SQL) => db.execute(query) as Promise<Record<string, unknown>[]>
 
 const requireTableAccess = vi.fn(async () => ({}))
+// El bloqueo de registros se prueba en bloqueos.test.ts: aquí solo se comprueba qué clave bloquea cada operación.
+const conBloqueo = vi.fn(async (_user: unknown, _tabla: string, _clave: unknown, modificacion: (tx: unknown) => Promise<unknown>) => await modificacion(db))
 
 type Result = { data: Record<string, unknown>[] }
 async function call(method: string, query: Record<string, unknown>, body?: unknown) {
@@ -28,7 +30,8 @@ async function call(method: string, query: Record<string, unknown>, body?: unkno
 
 beforeAll(async () => {
   setDb(db)
-  Object.assign(globalThis, { requireTableAccess })
+  loginAs([])
+  Object.assign(globalThis, { requireTableAccess, conBloqueo })
   await client.exec(`
     CREATE TABLE clientes_prueba (id_cliente varchar(20) PRIMARY KEY, nombre text NOT NULL, ref text, alta date, cita timestamp, "modifiedAt" timestamp);
     CREATE TABLE fichas (id uuid PRIMARY KEY DEFAULT gen_random_uuid(), calle text, metros integer, datos_dinamicos jsonb DEFAULT '{}'::jsonb);
@@ -38,6 +41,7 @@ beforeAll(async () => {
 afterAll(() => client.close())
 beforeEach(async () => {
   requireTableAccess.mockClear()
+  conBloqueo.mockClear()
   await client.exec('TRUNCATE clientes_prueba, fichas, sin_clave')
 })
 
@@ -47,6 +51,16 @@ describe('save-form', () => {
     await call('PUT', { table: 'clientes_prueba', id: 'C1' }, { nombre: 'Eva' })
     await call('DELETE', { table: 'clientes_prueba' }, { id: 'C1' })
     expect(requireTableAccess.mock.calls.map(args => (args as unknown[])[2])).toEqual([{ activity: '01' }, { activity: '02' }, { activity: '04' }])
+  })
+
+  it('bloquea el registro que modifica o borra; al crear, la clave escrita (o ninguna si es autonumérica)', async () => {
+    await call('POST', { table: 'clientes_prueba' }, { id_cliente: 'C1', nombre: 'Ana' })
+    await call('PUT', { table: 'clientes_prueba', id: 'C1' }, { nombre: 'Eva' })
+    await call('DELETE', { table: 'clientes_prueba' }, { id: 'C1' })
+    await call('POST', { table: 'fichas' }, { calle: 'Mayor' })
+    expect(conBloqueo.mock.calls.map(args => [args[1], args[2]])).toEqual([
+      ['clientes_prueba', 'C1'], ['clientes_prueba', 'C1'], ['clientes_prueba', 'C1'], ['fichas', null]
+    ])
   })
 
   it('alta con clave natural; cada valor se guarda con el tipo de su columna', async () => {

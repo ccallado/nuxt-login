@@ -32,12 +32,14 @@ export default defineEventHandler(async (event) => {
     }
   }
 
-  await db.transaction(async (tx) => {
+  // Bloqueo de todas las asignaciones del usuario (clave user_id|id_cliente → 'userId|*').
+  const { user: actor } = await requireUserSession(event)
+  await conBloqueo(actor, 'usuarios_clientes', claveRegistro(userId, '*'), trx => trx.transaction(async (tx) => {
     await tx.delete(usuariosClientes).where(eq(usuariosClientes.userId, userId))
     if (clientIds.length > 0) {
       await tx.insert(usuariosClientes).values(clientIds.map(idCliente => ({ userId, idCliente })))
     }
-  })
+  }), 'Asignación de clientes')
 
   return { userId, clientes: clientIds }
 })

@@ -1,12 +1,12 @@
 // server/api/db/users-list.get.ts
 // Lista { id, email } que usan las páginas dinámicas para mostrar el email en columnas de usuario
-// (propietarioId, creadaPorId…) y para elegir un usuario en esos campos del formulario.
+// (propietarioId, creado_por, modificado_por…) y para elegir un usuario en esos campos del formulario.
 import { asc, inArray, sql } from 'drizzle-orm'
 import { pages, users } from '#server/db/schema'
 
 // Columnas que la pantalla trata como referencia a un usuario aunque no tengan clave foránea
 // (mismos nombres que isUserReferenceField en app/pages/[...slug].vue).
-const KNOWN_USER_COLUMNS = ['propietarioid', 'creadaporid', 'modificadoporid']
+const KNOWN_USER_COLUMNS = ['propietarioid', 'creado_por', 'modificado_por']
 
 export default defineEventHandler(async (event) => {
   const user = await requireSessionUser(event)

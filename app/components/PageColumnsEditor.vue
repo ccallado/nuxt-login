@@ -7,6 +7,10 @@ import {
   COLUMN_LAYOUTS, CONTENT_BLOCK_INFO, CONTENT_BLOCK_TYPES, applyColumnLayout, columnSpans,
   createContentBlock, isContentBlockType, newBlockId
 } from '#shared/utils/page-blocks'
+import { DATA_VIEW_BLOCK_INFO, createDataViewBlock, isDataViewBlockType, type DataViewBlockType } from '#shared/utils/data-views'
+
+// Bloques de datos que caben en una columna (el selector de registro va a lo ancho, fuera de las columnas).
+const COLUMN_DATA_VIEW_TYPES: DataViewBlockType[] = ['record-summary', 'aggregate-table', 'data-chart', 'detail-list']
 
 const props = defineProps<{
   block: any
@@ -40,7 +44,9 @@ const DATA_BLOCK_INFO: Record<string, { label: string, icon: string }> = {
 }
 
 function blockInfo(type: string) {
-  return isContentBlockType(type) ? CONTENT_BLOCK_INFO[type] : DATA_BLOCK_INFO[type] ?? { label: type, icon: 'i-lucide-square' }
+  if (isContentBlockType(type)) return CONTENT_BLOCK_INFO[type]
+  if (isDataViewBlockType(type)) return DATA_VIEW_BLOCK_INFO[type]
+  return DATA_BLOCK_INFO[type] ?? { label: type, icon: 'i-lucide-square' }
 }
 
 function addMenu(column: any): DropdownMenuItem[][] {
@@ -67,7 +73,12 @@ function addMenu(column: any): DropdownMenuItem[][] {
           stats: [{ label: 'Total', value: '0', change: '', icon: 'i-lucide-chart-no-axes-column-increasing' }]
         })
       }
-    ]
+    ],
+    COLUMN_DATA_VIEW_TYPES.map(type => ({
+      label: DATA_VIEW_BLOCK_INFO[type].label,
+      icon: DATA_VIEW_BLOCK_INFO[type].icon,
+      onSelect: () => column.blocks.push(createDataViewBlock(type))
+    }))
   ]
 }
 
@@ -196,6 +207,21 @@ function moveToColumn(columnIndex: number, blockIndex: number, offset: number) {
             :block="child"
             :tables="tables"
           />
+          <div
+            v-else-if="isDataViewBlockType(child.type)"
+            class="space-y-2"
+          >
+            <UInput
+              v-model="child.title"
+              placeholder="Título"
+              size="sm"
+              class="w-full"
+            />
+            <PageDataViewEditor
+              :block="child"
+              :tables="tables"
+            />
+          </div>
           <div
             v-else-if="child.type === 'stat-cards'"
             class="space-y-2"

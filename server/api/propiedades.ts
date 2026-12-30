@@ -1,4 +1,4 @@
-import { eq } from 'drizzle-orm'
+import { eq, isNull, sql } from 'drizzle-orm'
 // import { db } from '../db'
 import { propiedades } from '#server/db/schema'
 
@@ -13,7 +13,8 @@ export default defineEventHandler(async (event) => {
 
   // 1. LISTAR (GET)
   if (method === 'GET') {
-    return await db.select().from(propiedades)
+    // Lo marcado para borrar no se lista.
+    return await db.select().from(propiedades).where(isNull(propiedades.fechaBorrado))
   }
 
   // 2. CREAR (POST)
@@ -21,17 +22,15 @@ export default defineEventHandler(async (event) => {
     const body = await readBody(event)
 
     // El id se omite porque PostgreSQL lo autogenera con defaultRandom()
-    await db.insert(propiedades).values({
+    await conBloqueo(session.user!, 'propiedades', null, tx => tx.insert(propiedades).values({
       calle: body.calle,
       numero: body.numero,
       escalera: body.escalera,
       planta: body.planta,
       letra: body.letra,
       descripcion: body.descripcion,
-      propietarioId: body.propietarioId,
-      creadaPorId: actorId,
-      modificadoPorId: actorId
-    })
+      propietarioId: body.propietarioId
+    }))
 
     return { success: true }
   }
@@ -40,7 +39,7 @@ export default defineEventHandler(async (event) => {
   if (method === 'PUT') {
     const body = await readBody(event)
 
-    await db.update(propiedades)
+    await conBloqueo(session.user!, 'propiedades', String(body.id), tx => tx.update(propiedades)
       .set({
         calle: body.calle,
         numero: body.numero,
@@ -48,10 +47,9 @@ export default defineEventHandler(async (event) => {
         planta: body.planta,
         letra: body.letra,
         descripcion: body.descripcion,
-        propietarioId: body.propietarioId,
-        modificadoPorId: actorId
+        propietarioId: body.propietarioId
       })
-      .where(eq(propiedades.id, body.id))
+      .where(eq(propiedades.id, body.id)))
 
     return { success: true }
   }
@@ -61,7 +59,9 @@ export default defineEventHandler(async (event) => {
     const query = getQuery(event)
     const idEliminar = query.id as string
 
-    await db.delete(propiedades).where(eq(propiedades.id, idEliminar))
+    // Borrado lógico: se marca para borrar (server/utils/borrado-logico.ts).
+    await conBloqueo(session.user!, 'propiedades', String(idEliminar), tx =>
+      marcarParaBorrar(tx, 'propiedades', sql`id::text = ${String(idEliminar)}`, actorId))
 
     return { success: true }
   }

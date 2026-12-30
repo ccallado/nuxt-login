@@ -6,11 +6,12 @@ import { drizzle } from 'drizzle-orm/pglite'
 import type { SQL } from 'drizzle-orm'
 import fkOptions from '../server/api/db/fk-options.get'
 import { getForeignKeys } from '../server/utils/table-access'
-import { setDb, setRequest } from './helpers'
+import { auth, setDb, setRequest } from './helpers'
 
 const client = new PGlite()
 const pg = drizzle(client)
-const requireTableAccess = vi.fn(async () => ({}))
+// Usuario con CLIENTE 01: ve todos los clientes (el filtro por cliente se prueba en data-view.test.ts).
+const requireTableAccess = vi.fn(async () => ({ id: 1, authorizations: auth('CLIENTE', '01') }))
 
 async function options(table: string, field: string, display?: string, sep?: string) {
   const query: Record<string, string> = { table, field }

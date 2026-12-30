@@ -1,7 +1,7 @@
 // server/api/pages/index.get.ts
 // import { db } from '~/server/database/db'
 import { pages } from '#server/db/schema'
-import { desc } from 'drizzle-orm'
+import { asc } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
@@ -13,11 +13,11 @@ export default defineEventHandler(async (event) => {
         id: pages.id,
         slug: pages.slug,
         title: pages.title,
-        createdAt: pages.createdAt,
+        fechaCreacion: pages.fechaCreacion,
         layout: pages.meta
       })
       .from(pages)
-      .orderBy(desc(pages.createdAt))
+      .orderBy(asc(pages.slug)) // por slug: las páginas de una misma sección quedan juntas
 
     return {
       success: true,

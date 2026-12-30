@@ -204,7 +204,7 @@ function safeImage(url?: string) {
       arrows
       dots
       class="w-full"
-      :ui="{ item: 'basis-full' }"
+      :ui="{ item: 'basis-full', prev: 'start-4 sm:start-4', next: 'end-4 sm:end-4' }"
     >
       <component
         :is="item.link && linkProps(item.link).to ? NuxtLink : 'div'"

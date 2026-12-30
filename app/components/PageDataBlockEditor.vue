@@ -14,6 +14,8 @@ interface DatabaseTable {
   tableName: string
   /** Tabla del núcleo: sus registros no se leen desde las páginas. */
   isProtected?: boolean
+  /** Vista de PostgreSQL: se puede leer (tabla dinámica) pero no guardar en ella (formulario). */
+  isView?: boolean
   columns: DatabaseColumn[]
   /** Claves encontradas en el JSON datos_dinamicos de la tabla. */
   jsonKeys?: DatabaseColumn[]
@@ -68,7 +70,13 @@ const selectedTable = computed(() =>
   tables.value.find(item => item.tableName === block.value?.tableName)
 )
 
-const databaseTableOptions = computed(() => tables.value.map(table => table.tableName))
+// Formularios: solo tablas, porque guardan. Tablas dinámicas: también vistas, que se distinguen en la lista.
+const formTableOptions = computed(() => tables.value.filter(table => !table.isView).map(table => table.tableName))
+const readTableOptions = computed(() => tables.value.map(table => ({
+  label: table.isView ? `${table.tableName} (vista)` : table.tableName,
+  value: table.tableName,
+  icon: table.isView ? 'i-lucide-eye' : 'i-lucide-table'
+})))
 
 // Columnas reales más las claves del JSON datos_dinamicos (se guardan y se leen dentro de ese JSON).
 const sourceFields = computed<DatabaseColumn[]>(() => [
@@ -349,7 +357,7 @@ function addColumn() {
         >
           <USelectMenu
             v-model="block.tableName"
-            :items="databaseTableOptions"
+            :items="formTableOptions"
             searchable
             placeholder="Selecciona una tabla..."
             icon="i-lucide-database"
@@ -467,14 +475,15 @@ function addColumn() {
       class="space-y-4"
     >
       <UFormField
-        label="Origen de datos (tabla PostgreSQL)"
+        label="Origen de datos (tabla o vista PostgreSQL)"
         required
       >
         <USelectMenu
           v-model="block.tableName"
-          :items="databaseTableOptions"
+          :items="readTableOptions"
+          value-key="value"
           searchable
-          placeholder="Selecciona una tabla..."
+          placeholder="Selecciona una tabla o vista..."
           icon="i-lucide-database"
           class="w-full"
           @update:model-value="setTableDataSource"

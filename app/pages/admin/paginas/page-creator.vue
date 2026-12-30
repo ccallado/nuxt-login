@@ -8,6 +8,7 @@ import {
   COLUMNS_BLOCK_INFO, CONTENT_BLOCK_INFO, CONTENT_BLOCK_TYPES, type ContentBlockType,
   createColumnsBlock, createContentBlock, isContentBlockType
 } from '#shared/utils/page-blocks'
+import { DATA_VIEW_BLOCK_INFO, DATA_VIEW_BLOCK_TYPES, createDataViewBlock, isDataViewBlockType } from '#shared/utils/data-views'
 
 definePageMeta({
   middleware: ['authenticated'],
@@ -39,12 +40,14 @@ interface DatabaseColumn {
 interface DatabaseTable {
   tableName: string
   isProtected: boolean
+  isView?: boolean
   columns: DatabaseColumn[]
 }
 
 const { data: databaseTables } = useAsyncData<DatabaseTable[]>(
   'databaseTables',
-  () => $fetch<DatabaseTable[]>('/api/db/tables'),
+  // Con las vistas: tablas dinámicas, vistas de datos y gráficos pueden leer de ellas.
+  () => $fetch<DatabaseTable[]>('/api/db/tables', { query: { vistas: 1 } }),
   { default: () => [] }
 )
 
@@ -426,6 +429,12 @@ const blockCreationItems: DropdownMenuItem[][] = [[
   label: CONTENT_BLOCK_INFO[type].label,
   icon: CONTENT_BLOCK_INFO[type].icon,
   onSelect: () => formState.content.blocks.push(createContentBlock(type))
+})),
+// Bloques genéricos de datos: ficha, tabla con totales, gráfico… (shared/utils/data-views.ts)
+DATA_VIEW_BLOCK_TYPES.map(type => ({
+  label: DATA_VIEW_BLOCK_INFO[type].label,
+  icon: DATA_VIEW_BLOCK_INFO[type].icon,
+  onSelect: () => formState.content.blocks.push(createDataViewBlock(type))
 }))]
 
 const DATA_BLOCK_INFO: Record<string, { label: string, icon: string }> = {
@@ -441,7 +450,9 @@ const DATA_BLOCK_INFO: Record<string, { label: string, icon: string }> = {
 
 /** Nombre e icono de un bloque para la cabecera de su tarjeta en el editor. */
 function blockInfo(type: string) {
-  return isContentBlockType(type) ? CONTENT_BLOCK_INFO[type] : DATA_BLOCK_INFO[type] ?? { label: type, icon: 'i-lucide-square' }
+  if (isContentBlockType(type)) return CONTENT_BLOCK_INFO[type]
+  if (isDataViewBlockType(type)) return DATA_VIEW_BLOCK_INFO[type]
+  return DATA_BLOCK_INFO[type] ?? { label: type, icon: 'i-lucide-square' }
 }
 
 /** Bloques con editor propio (sin los campos genéricos de título y descripción). */
@@ -1091,6 +1102,12 @@ function quitarBloqueTabs() {
                   <PageContentBlockEditor
                     v-if="isContentBlockType(block.type)"
                     :block="block"
+                  />
+
+                  <PageDataViewEditor
+                    v-if="isDataViewBlockType(block.type)"
+                    :block="block"
+                    :tables="databaseTables || []"
                   />
 
                   <PageColumnsEditor

@@ -87,7 +87,8 @@ export function columnSpans(layout: unknown): ColumnSpan[] {
 }
 
 /** Tipos que se pueden poner dentro de una columna. */
-export const COLUMN_CHILD_TYPES = [...CONTENT_BLOCK_TYPES, 'dynamic-table', 'stat-cards'] as const
+// Los bloques de datos (data-views) también: una ficha o un gráfico a cada lado.
+export const COLUMN_CHILD_TYPES = [...CONTENT_BLOCK_TYPES, 'dynamic-table', 'stat-cards', 'record-summary', 'aggregate-table', 'data-chart', 'detail-list'] as const
 
 // ── Valores iniciales de cada bloque nuevo ─────────────────────────────────
 

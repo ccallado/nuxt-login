@@ -21,14 +21,14 @@ export default defineEventHandler(async (event) => {
   }
 
   // Solo tablas usadas por alguna página que el usuario pueda abrir (o cualquiera no del núcleo si es ADMIN).
-  await requireTableAccess(event, tableName)
+  const user = await requireTableAccess(event, tableName)
 
   try {
     const existingTable = await db.execute(sql`
       SELECT table_name
       FROM information_schema.tables
       WHERE table_schema = 'public'
-        AND table_type = 'BASE TABLE'
+        AND table_type IN ('BASE TABLE', 'VIEW')
         AND table_name = ${tableName}
       LIMIT 1
     `)
@@ -39,26 +39,39 @@ export default defineEventHandler(async (event) => {
 
     // 1. Clave primaria real de la tabla (algunas, como 'clientes', usan id_cliente en lugar de id).
     // La página la usa para saber qué registro modifica o borra un formulario.
-    const { primaryKey } = await getTableColumns(tableName)
+    const { columns, primaryKey } = await getTableColumns(tableName)
 
     // Claves foráneas (todas, no solo las que apuntan a users), con la columna destino y el displayField.
     const foreignKeys = await getForeignKeys(tableName)
 
     // Solo la estructura (?meta=1): para formularios cuya tabla no se lista en la página.
     if (query.meta) {
-      return { rows: [], foreignKeys, primaryKey }
+      return { rows: [], foreignKeys, primaryKey, borradoLogico: columns.has(COLUMNA_BORRADO) }
     }
 
     // 2. Filas de la tabla física (límite 100), ordenadas por la clave primaria si la hay.
     const orderBy = primaryKey ? sql` ORDER BY ${sql.identifier(primaryKey)} DESC` : sql``
-    const result = await db.execute(sql`SELECT * FROM ${sql.identifier(tableName)}${orderBy} LIMIT 100`)
-    const cleanRows = stripSensitiveColumns(tableName, result as Record<string, unknown>[])
+    // Clientes: CLIENTE 03 solo ve los suyos (server/utils/row-scope.ts).
+    const scope = clientRowScope(user, columns)
+    // Borrado lógico: lo marcado para borrar no sale; con ?borrados=1 (pin «Marcados para borrar» de las
+    // tablas dinámicas) vienen además los marcados, hasta otros 100, y la tabla decide si los enseña.
+    const vivos = soloVivos(columns)
+    const condiciones = [scope, vivos].filter((condicion): condicion is NonNullable<typeof condicion> => Boolean(condicion))
+    const where = condiciones.length ? sql` WHERE ${sql.join(condiciones, sql` AND `)}` : sql``
+    const result = await db.execute(sql`SELECT * FROM ${sql.identifier(tableName)}${where}${orderBy} LIMIT 100`) as Record<string, unknown>[]
+    if (vivos && query.borrados) {
+      const marcadosWhere = sql` WHERE ${sql.join([...(scope ? [scope] : []), sql`fecha_borrado IS NOT NULL`], sql` AND `)}`
+      const marcados = await db.execute(sql`SELECT * FROM ${sql.identifier(tableName)}${marcadosWhere} ORDER BY fecha_borrado DESC LIMIT 100`) as Record<string, unknown>[]
+      result.push(...marcados)
+    }
+    const cleanRows = stripSensitiveColumns(tableName, result)
 
     // 4. Devolvemos el paquete completo
     return {
       rows: cleanRows,
       foreignKeys,
-      primaryKey
+      primaryKey,
+      borradoLogico: Boolean(vivos)
     }
   } catch (error) {
     const { statusCode, message } = errorInfo(error)

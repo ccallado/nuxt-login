@@ -83,16 +83,21 @@ export default defineEventHandler(async (event) => {
   const method = event.method
 
   // 1. LISTAR TODAS LAS TABLAS FÍSICAS DE POSTGRES CON SUS COLUMNAS (GET)
+  // ?vistas=1 (creador de páginas): también las vistas, marcadas con isView (solo se leen).
   if (method === 'GET') {
     try {
+      const conVistas = Boolean(getQuery(event).vistas)
+      const tipos = conVistas ? ['BASE TABLE', 'VIEW'] : ['BASE TABLE']
       const tablesResult = await db.execute(sql`
-        SELECT table_name
+        SELECT table_name, table_type
         FROM information_schema.tables
         WHERE table_schema = 'public'
-          AND table_type = 'BASE TABLE'
+          AND table_type IN ${tipos}
         ORDER BY table_name ASC
       `)
-      const tableNames = (tablesResult as unknown as { table_name: string }[]).map(r => r.table_name)
+      const tableRows = tablesResult as unknown as { table_name: string, table_type: string }[]
+      const tableNames = tableRows.map(r => r.table_name)
+      const vistas = new Set(tableRows.filter(r => r.table_type === 'VIEW').map(r => r.table_name))
 
       if (tableNames.length === 0) return []
 
@@ -156,6 +161,7 @@ export default defineEventHandler(async (event) => {
       return tableNames.map((tableName: string) => ({
         tableName,
         isProtected: PROTECTED_TABLES.has(tableName),
+        isView: vistas.has(tableName),
         jsonKeys: (jsonKeysByTable.get(tableName) || [])
           .filter(key => !columnRows.some((c: any) => c.table_name === tableName && c.column_name === key.name)),
         columns: columnRows

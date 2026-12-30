@@ -22,7 +22,7 @@ export default defineEventHandler(async (event) => {
   }
 
   // Mismo permiso que leer la tabla del formulario.
-  await requireTableAccess(event, tableName)
+  const user = await requireTableAccess(event, tableName)
 
   const foreignKey = (await getForeignKeys(tableName))[fieldName]
   if (!foreignKey) {
@@ -53,10 +53,15 @@ export default defineEventHandler(async (event) => {
     ? sql`NULLIF(concat_ws(${separator}::text, ${sql.join(displayNames.map(name => sql`${sql.identifier(name)}::text`), sql`, `)}), '')`
     : describeColumn ? sql`${sql.identifier(describeColumn)}::text` : sql`NULL`
 
+  // Clientes: CLIENTE 03 solo ve los suyos también en los desplegables (server/utils/row-scope.ts).
+  const nombres = new Set(columns.map(column => column.column_name))
+  const scope = clientRowScope(user, nombres)
+  // Lo marcado para borrar no se puede elegir.
+  const vivos = soloVivos(nombres)
   const rows = await db.execute(sql`
     SELECT ${value} AS value, ${description} AS description
     FROM ${sql.identifier(foreignKey.table)}
-    WHERE ${value} IS NOT NULL
+    WHERE ${value} IS NOT NULL${scope ? sql` AND ${scope}` : sql``}${vivos ? sql` AND ${vivos}` : sql``}
     ORDER BY 2, 1
     LIMIT ${MAX_OPTIONS}
   `) as unknown as { value: unknown, description: string | null }[]

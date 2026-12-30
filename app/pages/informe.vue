@@ -113,15 +113,19 @@ const meses2026 = computed(() => {
     totals.set(month, total)
   }
 
-  return [...totals.entries()]
-    .sort(([monthA], [monthB]) => monthA - monthB)
-    .map(([month, total]) => ({
+  // De enero al último mes con datos, también los meses sin movimientos (eje continuo).
+  const last = Math.max(0, ...totals.keys())
+  return Array.from({ length: last }, (_, index) => {
+    const month = index + 1
+    const total = totals.get(month) ?? { interes: 0, retencion: 0, neto: 0 }
+    return {
       month,
-      name: names[month - 1],
+      name: names[index],
       interes: total.interes / 100,
       retencion: total.retencion / 100,
       neto: total.neto / 100
-    }))
+    }
+  })
 })
 
 const maximoMensualGrafico = computed(() => {
@@ -682,8 +686,8 @@ const imprimirInforme = () => {
           <h3>Detalle por contrato</h3>
           <div class="contract-heading">
             <div>
-              <strong>{{ contrato.producto }} · {{ contrato.entidad }}</strong>
-              <span>Contrato {{ contrato.codigoRef }} · {{ contrato.tipoInteres }} · {{ contrato.periodicidad }}</span>
+              <strong>{{ [contrato.producto, contrato.entidad].filter(Boolean).join(' · ') }}</strong>
+              <span>{{ [`Contrato ${contrato.codigoRef}`, contrato.tipoInteres, contrato.periodicidad].filter(Boolean).join(' · ') }}</span>
             </div>
             <span class="contract-status">{{ contrato.estado }}</span>
           </div>
@@ -1383,7 +1387,9 @@ td small {
     display: none !important;
   }
 
-  :global(body *) {
+  /* Solo mientras el informe está en la página: este CSS sigue cargado al navegar a otras páginas
+     y, sin el :has, al imprimirlas saldrían en blanco. */
+  :global(body:has(.report-document) *) {
     visibility: hidden;
   }
 

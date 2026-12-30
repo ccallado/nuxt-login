@@ -23,7 +23,7 @@ const columns = [
   { id: 'title', label: 'Nombre de la Interfaz' },
   { id: 'slug', label: 'Ruta Activa (Slug)' },
   { id: 'layout', label: 'Layout' },
-  { id: 'createdAt', label: 'Fecha Creación' },
+  { id: 'fechaCreacion', label: 'Fecha Creación' },
   { id: 'actions', label: 'Acciones' }
 ]
 
@@ -76,7 +76,7 @@ async function deletePage() {
 }
 
 // Función auxiliar para formatear la fecha de Drizzle
-function formatDate(dateString: string) {
+function formatDate(dateString: string | null) {
   if (!dateString) return '-'
   return new Date(dateString).toLocaleDateString('es-ES', {
     day: '2-digit',
@@ -178,9 +178,9 @@ function formatDate(dateString: string) {
           </template>
 
           <!-- Celda Personalizada: Fecha de Creación formateada -->
-          <template #createdAt-cell="{ row }">
+          <template #fechaCreacion-cell="{ row }">
             <span class="text-xs text-gray-500 dark:text-gray-400">
-              {{ formatDate(row.original.createdAt) }}
+              {{ formatDate(row.original.fechaCreacion) }}
             </span>
           </template>
 

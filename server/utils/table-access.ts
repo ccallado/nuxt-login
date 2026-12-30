@@ -10,9 +10,13 @@ const IDENTIFIER_REGEX = /^[a-zA-Z_][a-zA-Z0-9_]*$/
 export const CORE_TABLES = new Set([
   '_hub_migrations',
   'account',
+  'bloqueos',
+  'comisiones',
+  'facturas',
   'master_roles',
   'navigation_menu',
   'pages',
+  'pagos_prescriptor',
   'sap_object_fields',
   'sap_objects_master',
   'user_sessions',
@@ -24,6 +28,10 @@ export const CORE_TABLES = new Set([
 const SENSITIVE_COLUMNS: Record<string, string[]> = {
   users: ['password'],
   user_sessions: ['id']
+}
+
+export function isSensitiveColumn(tableName: string, column: string) {
+  return SENSITIVE_COLUMNS[tableName]?.includes(column) ?? false
 }
 
 export function stripSensitiveColumns<T extends Record<string, unknown>>(tableName: string, rows: T[]): T[] {

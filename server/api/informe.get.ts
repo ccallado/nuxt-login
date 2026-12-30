@@ -1,10 +1,59 @@
-import { and, asc, eq } from 'drizzle-orm'
-import {
-  clientes,
-  contratosInversion,
-  movimientosLiquidaciones,
-  usuariosClientes
-} from '#server/db/schema'
+import { and, asc, eq, isNull, sql } from 'drizzle-orm'
+import { clientes, usuariosClientes } from '#server/db/schema'
+
+// Situación calculada desde los movimientos hasta hoy (vistas v_informe_*, migración 0007), no desde las
+// columnas de resumen escritas a mano en clientes y contratos_inversion.
+interface ResumenRow {
+  situacion_a: string
+  capital_aportado: string
+  capital_vivo: string
+  interes_bruto_anio: string
+  retencion_anio: string
+  impuesto_pendiente_anio: string
+  neto_estimado_anio: string
+}
+
+interface ContratoRow {
+  id_contrato: string
+  inversion: string
+  entidad: string
+  codigo_ref: string
+  fecha_inicio: string
+  estado: string
+  tipo_interes: string
+  periodicidad: string
+  cobro_fiscal: string
+  capital_inicial: string
+  ampliaciones: string
+  interes_bruto_acum: string
+  neto_est_acum: string
+  capital_hoy: string
+  prox_vencimiento: string | null
+  est_prox_bruto: string
+}
+
+interface MovimientoRow {
+  id_mov: string
+  id_contrato: string
+  fecha_mov: string
+  periodo: number
+  capital_base: string
+  interes_bruto: string
+  tipo_operacion: string
+  notas_auditoria: string | null
+  importe_rescate_bruto: string
+  retencion_practicada: string
+  impuesto_declarar: string
+  neto_estimado: string
+}
+
+// postgres-js devuelve las filas como array; otros drivers (PGlite en las pruebas), dentro de { rows }.
+async function rows<T>(query: Promise<unknown>): Promise<T[]> {
+  const result = await query
+  return (Array.isArray(result) ? result : (result as { rows?: T[] }).rows ?? []) as T[]
+}
+
+const text = (value: unknown) => value instanceof Date ? value.toISOString().slice(0, 10) : value === null || value === undefined ? null : String(value)
 
 export default defineEventHandler(async (event) => {
   const user = await requireSessionUser(event)
@@ -27,19 +76,17 @@ export default defineEventHandler(async (event) => {
     ? await db
         .select({ cliente: clientes })
         .from(clientes)
-        .where(selectedClientId ? eq(clientes.idCliente, selectedClientId) : undefined)
+        .where(and(isNull(clientes.fechaBorrado), selectedClientId ? eq(clientes.idCliente, selectedClientId) : undefined))
         .orderBy(asc(clientes.titular1))
     : await db
         .select({ cliente: clientes })
         .from(usuariosClientes)
         .innerJoin(clientes, eq(usuariosClientes.idCliente, clientes.idCliente))
-        .where(selectedClientId
-          ? and(
-              eq(usuariosClientes.userId, user.id),
-              eq(usuariosClientes.idCliente, selectedClientId)
-            )
-          : eq(usuariosClientes.userId, user.id)
-        )
+        .where(and(
+          isNull(clientes.fechaBorrado),
+          eq(usuariosClientes.userId, user.id),
+          selectedClientId ? eq(usuariosClientes.idCliente, selectedClientId) : undefined
+        ))
         .orderBy(asc(clientes.titular1))
 
   if (clientLinks.length === 0) {
@@ -52,20 +99,60 @@ export default defineEventHandler(async (event) => {
   }
 
   const reports = await Promise.all(clientLinks.map(async ({ cliente }) => {
-    const [contratos, movimientos] = await Promise.all([
-      db
-        .select()
-        .from(contratosInversion)
-        .where(eq(contratosInversion.idCliente, cliente.idCliente))
-        .orderBy(asc(contratosInversion.fechaInicio)),
-      db
-        .select()
-        .from(movimientosLiquidaciones)
-        .where(eq(movimientosLiquidaciones.idCliente, cliente.idCliente))
-        .orderBy(asc(movimientosLiquidaciones.fechaMov))
+    const [resumenRows, contratoRows, movimientoRows] = await Promise.all([
+      rows<ResumenRow>(db.execute(sql`SELECT * FROM v_informe_clientes WHERE id_cliente = ${cliente.idCliente}`)),
+      rows<ContratoRow>(db.execute(sql`SELECT * FROM v_informe_contratos WHERE id_cliente = ${cliente.idCliente} ORDER BY fecha_inicio, id_contrato`)),
+      rows<MovimientoRow>(db.execute(sql`SELECT * FROM v_informe_movimientos WHERE id_cliente = ${cliente.idCliente} ORDER BY fecha_mov, id_mov`))
     ])
+    const resumen = resumenRows[0]
 
-    return { cliente, contratos, movimientos }
+    return {
+      cliente: {
+        idCliente: cliente.idCliente,
+        titular1: cliente.titular1,
+        titular2: cliente.titular2,
+        estadoInforme: cliente.estadoInforme,
+        fechaCorte: text(resumen?.situacion_a) ?? '',
+        capitalAportadoHist: resumen?.capital_aportado ?? '0',
+        capitalVivoHoy: resumen?.capital_vivo ?? '0',
+        interesBruto2026: resumen?.interes_bruto_anio ?? '0',
+        retencion2026: resumen?.retencion_anio ?? '0',
+        impuestoPendiente2026: resumen?.impuesto_pendiente_anio ?? '0',
+        netoEstimado2026: resumen?.neto_estimado_anio ?? '0'
+      },
+      contratos: contratoRows.map(row => ({
+        idContrato: row.id_contrato,
+        producto: row.inversion,
+        entidad: row.entidad,
+        codigoRef: row.codigo_ref,
+        fechaInicio: text(row.fecha_inicio) ?? '',
+        estado: row.estado,
+        tipoInteres: row.tipo_interes,
+        periodicidad: row.periodicidad,
+        cobroFiscal: row.cobro_fiscal,
+        capitalInicial: String(row.capital_inicial),
+        ampliaciones: String(row.ampliaciones),
+        interesBrutoAcum: String(row.interes_bruto_acum),
+        netoEstAcum: String(row.neto_est_acum),
+        capitalHoy: String(row.capital_hoy),
+        proxVencimiento: text(row.prox_vencimiento),
+        estProxBruto: String(row.est_prox_bruto)
+      })),
+      movimientos: movimientoRows.map(row => ({
+        idMov: row.id_mov,
+        idContrato: row.id_contrato,
+        fechaMov: text(row.fecha_mov) ?? '',
+        periodo: row.periodo,
+        capitalBase: String(row.capital_base),
+        interesBruto: String(row.interes_bruto),
+        tipoOperacion: row.tipo_operacion,
+        notasAuditoria: row.notas_auditoria,
+        importeRescateBruto: String(row.importe_rescate_bruto),
+        retencionPracticada: String(row.retencion_practicada),
+        impuestoDeclarar: String(row.impuesto_declarar),
+        netoEstimado: String(row.neto_estimado)
+      }))
+    }
   }))
 
   return { reports }
