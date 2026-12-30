@@ -49,7 +49,7 @@ export default defineNuxtPlugin(() => {
     void sendActivity()
   }
 
-  for (const eventName of ['pointerdown', 'pointermove', 'keydown', 'input', 'change', 'scroll', 'wheel', 'touchstart']) {
+  for (const eventName of ['pointerdown', 'keydown', 'input', 'change', 'scroll', 'wheel', 'touchstart']) {
     window.addEventListener(eventName, handleUserActivity, { passive: true })
   }
 })

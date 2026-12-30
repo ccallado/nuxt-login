@@ -53,6 +53,7 @@ function getDescendantIds(
 
 export default defineEventHandler(async (event) => {
   await requireMenuAdmin(event)
+  const { user } = await requireUserSession(event)
 
   const method = getMethod(event)
 
@@ -79,12 +80,12 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 400, message: 'El elemento superior seleccionado no existe.' })
     }
 
-    return await db.insert(navigationMenu)
+    return await conBloqueo(user, 'navigation_menu', null, tx => tx.insert(navigationMenu)
       .values({
         ...parsed.data,
         isGroupTwo: parent?.isGroupTwo ?? parsed.data.isGroupTwo
       })
-      .returning()
+      .returning())
   }
 
   if (method === 'PUT') {
@@ -118,7 +119,9 @@ export default defineEventHandler(async (event) => {
     }
 
     const isGroupTwo = parent?.isGroupTwo ?? values.isGroupTwo
-    const [updatedItem] = await db.transaction(async (tx) => {
+    // Se bloquea el elemento y sus descendientes (también cambian).
+    const clavesMenu = [id, ...descendants].map(String)
+    const [updatedItem] = await conBloqueo(user, 'navigation_menu', clavesMenu, trx => trx.transaction(async (tx) => {
       const updated = await tx.update(navigationMenu)
         .set({ ...values, isGroupTwo })
         .where(eq(navigationMenu.id, id))
@@ -131,7 +134,7 @@ export default defineEventHandler(async (event) => {
       }
 
       return updated
-    })
+    }))
 
     return updatedItem
   }
@@ -160,7 +163,7 @@ export default defineEventHandler(async (event) => {
       throw createError({ statusCode: 409, message: 'Mueve o elimina primero los elementos dependientes.' })
     }
 
-    await db.delete(navigationMenu).where(eq(navigationMenu.id, id))
+    await conBloqueo(user, 'navigation_menu', String(id), tx => tx.delete(navigationMenu).where(eq(navigationMenu.id, id)))
     return { success: true }
   }
 

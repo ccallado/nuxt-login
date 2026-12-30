@@ -4,6 +4,7 @@ import { sapObjectFields } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
+  const { user } = await requireUserSession(event)
 
   const method = event.method
 
@@ -13,6 +14,7 @@ export default defineEventHandler(async (event) => {
       return await db.select().from(sapObjectFields)
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       throw createError({ statusCode: 500, message: err.message })
     }
   }
@@ -27,15 +29,17 @@ export default defineEventHandler(async (event) => {
         throw createError({ statusCode: 400, message: 'Todos los campos son obligatorios' })
       }
 
-      await db.insert(sapObjectFields).values({
-        objectName: body.objectName.toUpperCase(),
-        fieldName: body.fieldName.toUpperCase(),
-        description: body.description
-      })
+      const objectName = body.objectName.toUpperCase()
+      const fieldName = body.fieldName.toUpperCase()
+      await conBloqueos(user, [
+        { tabla: 'sap_objects_master', claves: objectName },
+        { tabla: 'sap_object_fields', claves: claveRegistro(objectName, fieldName) }
+      ], tx => tx.insert(sapObjectFields).values({ objectName, fieldName, description: body.description }))
 
       return { success: true }
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       // Control de duplicados en clave primaria compuesta
       if (err.code === '23505') {
         throw createError({ statusCode: 400, message: 'Ese campo ya existe en este objeto SAP.' })
@@ -56,16 +60,20 @@ export default defineEventHandler(async (event) => {
       }
 
       // Al ser clave compuesta, filtramos por ambos campos obligatoriamente
-      await db.delete(sapObjectFields).where(
+      await conBloqueos(user, [
+        { tabla: 'sap_objects_master', claves: objectName },
+        { tabla: 'sap_object_fields', claves: claveRegistro(objectName, fieldName) }
+      ], tx => tx.delete(sapObjectFields).where(
         and(
           eq(sapObjectFields.objectName, objectName),
           eq(sapObjectFields.fieldName, fieldName)
         )
-      )
+      ))
 
       return { success: true }
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       throw createError({ statusCode: 500, message: err.message })
     }
   }

@@ -16,7 +16,7 @@ export default eventHandler(async (event) => {
   // Solo se actualiza si la contraseña sigue siendo la del momento de validar el token:
   // si dos peticiones usan el mismo enlace a la vez, solo una lo consigue.
   const updated = await db.update(users)
-    .set({ password: hashedNewPassword, modifiedAt: new Date() })
+    .set({ password: hashedNewPassword })
     .where(and(
       eq(users.id, user.id),
       user.password === null ? isNull(users.password) : eq(users.password, user.password)

@@ -5,6 +5,7 @@ import { eq } from 'drizzle-orm'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
+  const { user } = await requireUserSession(event)
 
   const id = getRouterParam(event, 'id')
 
@@ -13,10 +14,10 @@ export default defineEventHandler(async (event) => {
   }
 
   try {
-    const [deletedPage] = await db
+    const [deletedPage] = await conBloqueo(user, 'pages', id, tx => tx
       .delete(pages)
       .where(eq(pages.id, id))
-      .returning()
+      .returning(), 'Borrado de página')
 
     if (!deletedPage) {
       throw createError({ statusCode: 404, message: 'La página no existe.' })
@@ -27,6 +28,8 @@ export default defineEventHandler(async (event) => {
       message: 'Página eliminada correctamente de PostgreSQL.'
     }
   } catch (error) {
+    const { statusCode } = errorInfo(error)
+    if (statusCode && statusCode < 500) throw error
     console.error('Error al eliminar página:', error)
     throw createError({
       statusCode: 500,

@@ -89,14 +89,13 @@ export default eventHandler(async (event) => {
     ? {
         password: hashedNewPassword,
         email: emailToSave,
-        emailVerified: false,
-        modifiedAt: new Date()
+        emailVerified: false
       }
     : { password: hashedNewPassword }
 
-  await db.update(users)
+  await conBloqueo(session.user!, 'users', String(currentUser.id), tx => tx.update(users)
     .set(updateValues)
-    .where(eq(users.id, currentUser.id))
+    .where(eq(users.id, currentUser.id)), 'Cambio de contraseña')
 
   return {}
 })

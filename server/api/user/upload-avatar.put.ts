@@ -71,9 +71,10 @@ export default eventHandler(async (event) => {
     const avatarUrl = `/uploads/avatars/${fileName}`
 
     // Actualizar la base de datos con la nueva URL
-    await db.update(users).set({
+    const sessionUser = session.user!
+    await conBloqueo(sessionUser, 'users', String(sessionUser.id), tx => tx.update(users).set({
       avatar: avatarUrl
-    }).where(eq(users.email, session?.user?.email)).returning()
+    }).where(eq(users.id, sessionUser.id)).returning(), 'Avatar')
 
     return {
       success: true,

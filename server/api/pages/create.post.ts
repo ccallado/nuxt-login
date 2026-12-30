@@ -8,6 +8,7 @@ import { z } from 'zod' // ◄— Asegúrate de importar 'z'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
+  const { user } = await requireUserSession(event)
 
   const body = await readBody(event)
 
@@ -42,7 +43,7 @@ export default defineEventHandler(async (event) => {
     }
 
     // 5. Inserción segura en la base de datos con Drizzle
-    const [insertedPage] = await db
+    const [insertedPage] = await conBloqueo(user, 'pages', null, tx => tx
       .insert(pages)
       .values({
         slug: slug.trim(),
@@ -50,7 +51,7 @@ export default defineEventHandler(async (event) => {
         meta: meta || {},
         content: content
       })
-      .returning()
+      .returning(), 'Creador de páginas')
 
     return {
       success: true,

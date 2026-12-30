@@ -3,19 +3,26 @@
 import * as authorization from '../server/utils/authorization'
 import * as menuAccess from '../server/utils/menu-access'
 import * as tableAccess from '../server/utils/table-access'
+import * as rowScope from '../server/utils/row-scope'
 import * as errorInfo from '../server/utils/error-info'
+import * as bloqueos from '../server/utils/bloqueos'
+import * as borradoLogico from '../server/utils/borrado-logico'
 import { request } from './helpers'
 
 class HttpError extends Error {
-  constructor(public statusCode: number, message: string) {
+  constructor(public statusCode: number, message: string, public data?: unknown) {
     super(message)
   }
 }
 
 Object.assign(globalThis, {
   defineEventHandler: <T>(handler: T) => handler,
-  createError: ({ statusCode, message }: { statusCode: number, message: string }) => new HttpError(statusCode, message),
+  createError: ({ statusCode, message, data }: { statusCode: number, message: string, data?: unknown }) => new HttpError(statusCode, message, data),
   getUserSession: async () => ({ user: request.user }),
+  requireUserSession: async () => {
+    if (!request.user) throw new HttpError(401, 'Debes iniciar sesión.')
+    return { user: request.user }
+  },
   getQuery: () => request.query,
   getMethod: () => request.method,
   readBody: async () => request.body,
@@ -28,5 +35,8 @@ Object.assign(globalThis, {
   ...authorization,
   ...menuAccess,
   ...tableAccess,
-  ...errorInfo
+  ...rowScope,
+  ...errorInfo,
+  ...bloqueos,
+  ...borradoLogico
 })

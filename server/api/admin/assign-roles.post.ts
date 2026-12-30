@@ -14,8 +14,13 @@ export default defineEventHandler(async (event) => {
   const body = await readBody(event)
   const { userId, roles } = assignSchema.parse(body)
 
+  // Bloqueo de todas las asignaciones del usuario (clave userId|roleName → 'userId|*') y de su ficha.
+  const { user: actor } = await requireUserSession(event)
   // Transacción controlada para asegurar la consistencia atómica
-  await db.transaction(async (tx) => {
+  await conBloqueos(actor, [
+    { tabla: 'users_to_roles', claves: claveRegistro(userId, '*') },
+    { tabla: 'users', claves: String(userId) }
+  ], trx => trx.transaction(async (tx) => {
     // 1. Borrar de forma limpia los roles anteriores de este usuario en la tabla intermedia
     await tx.delete(usersToRoles).where(eq(usersToRoles.userId, userId))
 
@@ -58,7 +63,7 @@ export default defineEventHandler(async (event) => {
         console.warn('⚠️ No se pudo propagar la cascada por tabla intermedia:', errorInfo(cascadeErr).message)
       }
     }
-  })
+  }), 'Asignación de roles')
 
   // Sincronizamos en caliente la cookie del administrador que realiza la acción
   await actualizaSession(event)

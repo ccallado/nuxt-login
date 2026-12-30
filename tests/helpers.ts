@@ -8,7 +8,7 @@ export const request = {
   query: {} as Record<string, unknown>,
   body: undefined as unknown,
   ip: '127.0.0.1',
-  user: null as { id: number, authorizations: Authorizations } | null,
+  user: null as { id: number, authorizations: Authorizations, name?: string, email?: string, sessionId?: string } | null,
   responseHeaders: {} as Record<string, unknown>
 }
 

@@ -40,7 +40,9 @@ export default defineNuxtConfig({
 
   nitro: {
     experimental: {
-      tasks: true
+      tasks: true,
+      // useEvent() en cualquier parte del servidor: los bloqueos leen de ella la ventana que hace la petición.
+      asyncContext: true
     }
   },
 

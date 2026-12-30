@@ -24,14 +24,15 @@ export default defineEventHandler(async (event) => {
   }
 
   // Modificación de usuario
-  const updateUser = await db.update(users).set({
+  const sessionUser = session.user
+  const updateUser = await conBloqueo(sessionUser, 'users', String(sessionUser.id), tx => tx.update(users).set({
     nombre: name,
     email: email,
     name: username,
     avatar: avatar,
     bio: bio
     // createdAt: new Date().getTime()
-  }).where(eq(users.id, session.user.id)).returning()
+  }).where(eq(users.id, sessionUser.id)).returning(), 'Perfil')
 
   const updatedUser = updateUser[0]
   if (!updatedUser) {

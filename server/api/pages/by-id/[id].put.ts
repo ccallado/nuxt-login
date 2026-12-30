@@ -7,6 +7,7 @@ import { createPageSchema } from '#shared/zod/page.schema'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
+  const { user } = await requireUserSession(event)
 
   // 1. Capturar el ID único de la página desde los parámetros de la URL
   const id = getRouterParam(event, 'id')
@@ -33,7 +34,7 @@ export default defineEventHandler(async (event) => {
 
   try {
     // 4. Sentencia de actualización en PostgreSQL mediante Drizzle ORM
-    const [updatedPage] = await db
+    const [updatedPage] = await conBloqueo(user, 'pages', id, tx => tx
       .update(pages)
       .set({
         slug: validatedData.slug.replace(/^\/+|\/+$/g, ''), // Limpiar barras diagonales
@@ -42,7 +43,7 @@ export default defineEventHandler(async (event) => {
         content: validatedData.content // Guarda el JSONB íntegro con availableColumns y tableName
       })
       .where(eq(pages.id, id))
-      .returning()
+      .returning(), 'Creador de páginas')
 
     if (!updatedPage) {
       throw createError({ statusCode: 404, message: 'No se encontró ninguna página con el ID especificado en Postgres.' })
@@ -54,6 +55,7 @@ export default defineEventHandler(async (event) => {
       page: updatedPage
     }
   } catch (error: any) {
+    if (error?.statusCode && error.statusCode < 500) throw error
     console.error('❌ Error crítico en Drizzle PUT:', error.message)
     throw createError({
       statusCode: 500,

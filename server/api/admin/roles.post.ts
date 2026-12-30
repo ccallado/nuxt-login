@@ -31,7 +31,7 @@ export default defineEventHandler(async (event) => {
     const storedAuthorizations = JSON.stringify(authorizations) as unknown as typeof masterRoles.$inferInsert.authorizations
 
     // 3. Insertar o actualizar el Rol Maestro en la base de datos usando Drizzle
-    await db.insert(masterRoles)
+    await conBloqueo(session.user, 'master_roles', name, tx => tx.insert(masterRoles)
       .values({
         name,
         description,
@@ -43,7 +43,7 @@ export default defineEventHandler(async (event) => {
           description,
           authorizations: storedAuthorizations
         }
-      })
+      }))
 
     await actualizaSession(event)
 

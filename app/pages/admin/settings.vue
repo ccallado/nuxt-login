@@ -15,6 +15,7 @@ const settingsPageLabels: Record<string, string> = {
   '/admin/settings': 'Mi perfil',
   '/admin/settings/members': 'Usuarios',
   '/admin/settings/sesiones': 'Sesiones',
+  '/admin/settings/bloqueos': 'Bloqueos',
   '/admin/settings/roles': 'Roles',
   '/admin/settings/security': 'Cambio de Contraseña',
   '/admin/settings/create-role': 'Crear Rol',

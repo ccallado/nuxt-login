@@ -4,6 +4,7 @@ import { sapObjectsMaster, sapObjectFields } from '#server/db/schema'
 
 export default defineEventHandler(async (event) => {
   await requireAdmin(event)
+  const { user } = await requireUserSession(event)
 
   const method = event.method
 
@@ -20,6 +21,7 @@ export default defineEventHandler(async (event) => {
       }))
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       throw createError({ statusCode: 500, message: err.message })
     }
   }
@@ -36,28 +38,31 @@ export default defineEventHandler(async (event) => {
 
       const upperName = objectName.toUpperCase()
 
-      if (isEditing) {
+      await conBloqueo(user, 'sap_objects_master', upperName, async (tx) => {
+        if (isEditing) {
         // ACTUALIZAR DESCRIPCIÓN
-        await db.update(sapObjectsMaster)
-          .set({ description })
-          .where(eq(sapObjectsMaster.objectName, upperName))
-      } else {
+          await tx.update(sapObjectsMaster)
+            .set({ description })
+            .where(eq(sapObjectsMaster.objectName, upperName))
+        } else {
         // CREAR NUEVO OBJETO
-        await db.insert(sapObjectsMaster).values({
-          objectName: upperName,
-          description
-        })
-        // Regla SAP obligatoria: autocrear el campo ACTVT al inicializar el objeto
-        await db.insert(sapObjectFields).values({
-          objectName: upperName,
-          fieldName: 'ACTVT',
-          description: 'Actividades de Autorización'
-        })
-      }
+          await tx.insert(sapObjectsMaster).values({
+            objectName: upperName,
+            description
+          })
+          // Regla SAP obligatoria: autocrear el campo ACTVT al inicializar el objeto
+          await tx.insert(sapObjectFields).values({
+            objectName: upperName,
+            fieldName: 'ACTVT',
+            description: 'Actividades de Autorización'
+          })
+        }
+      })
 
       return { success: true }
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       if (err.code === '23505') {
         throw createError({ statusCode: 400, message: 'El objeto ya existe en el catálogo.' })
       }
@@ -74,11 +79,16 @@ export default defineEventHandler(async (event) => {
       if (!name) throw createError({ statusCode: 400, message: 'ID requerido.' })
 
       // Al tener ON DELETE CASCADE configurado en Drizzle, se borrarán sus campos automáticamente en Postgres
-      await db.delete(sapObjectsMaster).where(eq(sapObjectsMaster.objectName, name))
+      // También se borran sus campos (clave compuesta objeto|campo → 'objeto|*').
+      await conBloqueos(user, [
+        { tabla: 'sap_objects_master', claves: name },
+        { tabla: 'sap_object_fields', claves: claveRegistro(name, '*') }
+      ], tx => tx.delete(sapObjectsMaster).where(eq(sapObjectsMaster.objectName, name)))
 
       return { success: true }
     } catch (error) {
       const err = errorInfo(error)
+      if (err.statusCode && err.statusCode < 500) throw error
       throw createError({ statusCode: 500, message: err.message })
     }
   }
