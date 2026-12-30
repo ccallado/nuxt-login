@@ -1,0 +1,5 @@
+"id","nombre","id_cliente","activo","notas"
+"1","César","","true",""
+"2","Piñero","","true",""
+"3","Álvaro","","true",""
+"4","Nico","","true","También es cliente: enlaza su ficha en id_cliente cuando esté dada de alta."

@@ -1,0 +1,5 @@
+"clave","valor","descripcion"
+"porcentaje_prescriptor","0.25","% de la comisión bruta que cobra el prescriptor (200 € por cada 800 € de comisión de Marketing)"
+"horizonte_proyeccion","2027-03-31","Hasta qué fecha se proyectan las comisiones futuras"
+"serie_factura","F","Prefijo del número de factura (F-2026-0001)"
+"hora_registro_defecto","09:00","Hora supuesta de registro de una producción si no se indica (corte del jueves a las 12:00)"

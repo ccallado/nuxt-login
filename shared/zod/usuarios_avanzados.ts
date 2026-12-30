@@ -21,7 +21,6 @@ export const usuariosAvanzadosInsertSchema = z.object({
   lastLogin: z.string().optional(),
   sessionsCount: z.number().int().nonnegative().default(0),
   createdBy: z.number().int().optional(),
-  updatedBy: z.number().int().optional(),
   metadata: z.object({
     tags: z.array(z.string()).optional(),
     notas: z.string().optional(),
@@ -32,7 +31,8 @@ export const usuariosAvanzadosInsertSchema = z.object({
 export const usuariosAvanzadosSelectSchema = usuariosAvanzadosInsertSchema.extend({
   id: z.number().int(),
   fechaCreacion: z.date().optional(),
-  fechaActualizacion: z.date().optional()
+  modificadoPor: z.number().int().nullable().optional(),
+  fechaModificacion: z.date().nullable().optional()
 })
 
 export type UsuariosAvanzadosInsert = z.output<typeof usuariosAvanzadosInsertSchema>

@@ -1,13 +1,20 @@
 import fs from 'node:fs'
 import path from 'node:path'
 import { parse } from 'csv-parse/sync'
-import * as schema from '#server/db/schema'
+// hub:db:schema junta server/db/schema.ts y las tablas generadas en server/db/schema/*.ts
+import * as schema from 'hub:db:schema'
 import { drizzle } from 'drizzle-orm/postgres-js'
-import { getTableConfig, type PgTable } from 'drizzle-orm/pg-core'
-import { sql } from 'drizzle-orm'
+import { getTableConfig, PgTable } from 'drizzle-orm/pg-core'
+import { getTableColumns, is, sql } from 'drizzle-orm'
 import postgres from 'postgres'
 
 const schemaTables = schema as unknown as Record<string, PgTable | undefined>
+
+// Las tablas generadas se exportan como table_<nombre>: también se buscan por su nombre en PostgreSQL.
+const tablesBySqlName = new Map<string, PgTable>()
+for (const value of Object.values(schema)) {
+  if (is(value, PgTable)) tablesBySqlName.set(getTableConfig(value).name, value)
+}
 
 export default defineTask({
   meta: {
@@ -45,7 +52,7 @@ export default defineTask({
         const rawName = file.replace(/^\d+_/, '').replace(/\.csv$/, '')
         const camelName = rawName.replace(/_([a-z])/g, (_, letter) => letter.toUpperCase())
         const tableName = schemaTables[camelName] ? camelName : rawName
-        const table = schemaTables[tableName]
+        const table = schemaTables[tableName] ?? tablesBySqlName.get(rawName)
 
         if (!table) {
           console.warn(`⚠️ No se encontró la tabla "${camelName}" (ni "${rawName}") en el esquema. Saltando ${file}...`)
@@ -78,6 +85,23 @@ export default defineTask({
           }
         })
 
+        // Columnas json/jsonb: el CSV trae el JSON como texto; sin convertirlo se guardaría un string JSON
+        // ("{\"blocks\":…}") y la aplicación no encontraría ni los bloques ni los permisos (meta.obj_req).
+        const jsonColumns = Object.entries(getTableColumns(table))
+          .filter(([, column]) => column.dataType === 'json')
+          .map(([key]) => key)
+        for (const [index, record] of (records as Record<string, unknown>[]).entries()) {
+          for (const key of jsonColumns) {
+            const value = record[key]
+            if (typeof value !== 'string') continue
+            try {
+              record[key] = JSON.parse(value)
+            } catch {
+              throw new Error(`${file}, fila ${index + 2}: la columna "${key}" no tiene un JSON válido.`)
+            }
+          }
+        }
+
         if (records.length > 0) {
           const tableConfig = getTableConfig(table)
           const hasGeneratedAlways = tableConfig.columns.some(
@@ -90,16 +114,22 @@ export default defineTask({
               .overridingSystemValue()
               .values(records)
               .onConflictDoNothing()
-
-            // Sincroniza la secuencia de IDs de PostgreSQL con el último ID del CSV
-            await db.execute(
-              sql.raw(`SELECT setval(pg_get_serial_sequence('"${tableConfig.name}"', 'id'), COALESCE((SELECT MAX(id) FROM "${tableConfig.name}"), 1), true);`)
-            )
           } else {
             await db
               .insert(table)
               .values(records)
               .onConflictDoNothing()
+          }
+
+          // Sincroniza la secuencia del id (identity o serial) con el último ID cargado; si no, el siguiente
+          // registro creado desde la aplicación chocaría con un ID del CSV. Sin secuencia no hace nada.
+          // Solo con id numérico (pages usa uuid y MAX(uuid) ni siquiera existe).
+          if (tableConfig.columns.some(col => col.name === 'id' && (col.dataType === 'number' || col.dataType === 'bigint'))) {
+            await db.execute(sql`
+              SELECT setval(seq, COALESCE((SELECT MAX(id) FROM ${sql.identifier(tableConfig.name)}), 1), true)
+              FROM (SELECT pg_get_serial_sequence(${`"${tableConfig.name}"`}, 'id') AS seq) AS s
+              WHERE seq IS NOT NULL
+            `)
           }
 
           const msg = `✅ ${file} -> ${records.length} registros en "${tableName}"`

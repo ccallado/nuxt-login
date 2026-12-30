@@ -5,6 +5,7 @@ import { pgTable, serial, text, integer, timestamp, jsonb } from 'drizzle-orm/pg
 
 // Importamos el esquema de usuarios para las claves foráneas
 import { users } from '../schema'
+import { auditoriaModificacion } from '../auditoria'
 
 // Tabla avanzada de usuarios con campos adicionales para el sistema SAP
 // Incluye información adicional relevante para la integración SAP
@@ -18,7 +19,6 @@ export const usuariosAvanzados = pgTable('usuarios_avanzados', {
   nombreReal: text('nombre_real').notNull(),
   biografia: text(),
   fechaCreacion: timestamp('fecha_creacion').notNull().defaultNow(),
-  fechaActualizacion: timestamp('fecha_actualizacion').notNull().defaultNow(),
   estado: text('estado').default('activo').notNull(),
   nivelAcceso: integer('nivel_acceso').default(1).notNull(),
   rolesSAP: text('roles_sap').notNull(),
@@ -30,11 +30,11 @@ export const usuariosAvanzados = pgTable('usuarios_avanzados', {
   lastLogin: timestamp('ultimo_inicio_sesion').notNull().defaultNow(),
   sessionsCount: integer('cantidad_sesiones').notNull().default(0),
   createdBy: integer('creado_por').references(() => users.id, { onDelete: 'cascade' }),
-  updatedBy: integer('actualizado_por').references(() => users.id, { onDelete: 'cascade' }),
   // ✅ NUEVO: FK a la tabla técnicos (id)
   metadata: jsonb('metadata').$type<{
     tags?: string[]
     notas?: string
     configuracion?: object
-  }>()
+  }>(),
+  ...auditoriaModificacion()
 })

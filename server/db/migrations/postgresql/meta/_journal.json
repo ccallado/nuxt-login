@@ -22,6 +22,111 @@
       "when": 1795613833909,
       "tag": "0002_equal_warstar",
       "breakpoints": true
+    },
+    {
+      "idx": 3,
+      "version": "7",
+      "when": 1797971754559,
+      "tag": "0003_chief_blink",
+      "breakpoints": true
+    },
+    {
+      "idx": 4,
+      "version": "7",
+      "when": 1797972788676,
+      "tag": "0004_free_captain_marvel",
+      "breakpoints": true
+    },
+    {
+      "idx": 5,
+      "version": "7",
+      "when": 1798293744326,
+      "tag": "0005_demonic_vermin",
+      "breakpoints": true
+    },
+    {
+      "idx": 6,
+      "version": "7",
+      "when": 1798472743349,
+      "tag": "0006_odd_chimera",
+      "breakpoints": true
+    },
+    {
+      "idx": 7,
+      "version": "7",
+      "when": 1798473600000,
+      "tag": "0007_informe_vistas",
+      "breakpoints": true
+    },
+    {
+      "idx": 8,
+      "version": "7",
+      "when": 1798480800000,
+      "tag": "0008_informe_vistas_corte",
+      "breakpoints": true
+    },
+    {
+      "idx": 9,
+      "version": "7",
+      "when": 1798540086862,
+      "tag": "0009_demonic_fixer",
+      "breakpoints": true
+    },
+    {
+      "idx": 10,
+      "version": "7",
+      "when": 1798541121746,
+      "tag": "0010_pink_namor",
+      "breakpoints": true
+    },
+    {
+      "idx": 11,
+      "version": "7",
+      "when": 1798542474758,
+      "tag": "0011_right_centennial",
+      "breakpoints": true
+    },
+    {
+      "idx": 12,
+      "version": "7",
+      "when": 1798542819598,
+      "tag": "0012_soft_the_hunter",
+      "breakpoints": true
+    },
+    {
+      "idx": 13,
+      "version": "7",
+      "when": 1798543438498,
+      "tag": "0013_flashy_devos",
+      "breakpoints": true
+    },
+    {
+      "idx": 14,
+      "version": "7",
+      "when": 1798544821574,
+      "tag": "0014_abandoned_blue_blade",
+      "breakpoints": true
+    },
+    {
+      "idx": 15,
+      "version": "7",
+      "when": 1798624999624,
+      "tag": "0015_fancy_legion",
+      "breakpoints": true
+    },
+    {
+      "idx": 16,
+      "version": "7",
+      "when": 1798628764687,
+      "tag": "0016_clammy_the_leader",
+      "breakpoints": true
+    },
+    {
+      "idx": 17,
+      "version": "7",
+      "when": 1798635010603,
+      "tag": "0017_modern_nicolaos",
+      "breakpoints": true
     }
   ]
 }

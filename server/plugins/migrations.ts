@@ -70,6 +70,13 @@ export default defineNitroPlugin(async () => {
     return
   }
 
+  // Triggers de auditoría en todas las tablas con columnas de auditoría (idempotente).
+  try {
+    await db.execute(sql`SELECT auditar_tablas()`)
+  } catch (error) {
+    console.error(`❌ No se pudieron instalar los triggers de auditoría: ${shortError(error)}`)
+  }
+
   // 2. Datos iniciales (una sola vez: reintentar no arregla un error en los CSV).
   try {
     console.log('🌱 Ejecutando seed inicial...')

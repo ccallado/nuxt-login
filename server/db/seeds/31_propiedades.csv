@@ -1,3 +1,4 @@
-"id","calle","numero","escalera","planta","letra","descripcion","propietarioId","createdAt","modifiedAt","creadaPorId","modificadoPorId","datos_dinamicos"
-"08f224ff-4db6-468d-9579-3d66c2d4f42b","Candilejas","12",,"1","B","mi casa","2","2026-11-11 11:36:10.219281","2026-11-12 18:06:16.686994","2","2","{""vecinode"":""pedro"",""aparcamiento"":""si y mas""}"
-"902f051c-f020-4150-a8ad-54a1d3383d44","Payaso Fofo","30",,"12","Fda","El guarda","2","2026-11-11 12:00:11.309839","2026-11-12 18:06:48.021289","2","2","{""vecinode"":""juan""}"
+"id","calle","numero","escalera","planta","letra","descripcion","propietarioId","fecha_creacion","creado_por","datos_dinamicos"
+"08f224ff-4db6-468d-9579-3d66c2d4f42b","Candilejas","12",,"1","B","mi casa","2","2026-11-11 11:36:10.219281","2","{""vecinode"":""pedro"",""aparcamiento"":""si y mas""}"
+"549c82bf-92c5-45ff-89dd-62f835980bea","San Diego","111",,"1","Izqda","El piso de los inquilinos","2","2026-12-18 09:12:38.410487","2","{""vecinode"":""María Jesús"",""aparcamiento"":""No""}"
+"955bae47-3732-4543-a20d-22ee3581684a","San Diego","111",,"1","Drcha","El piso del vecino","3","2026-12-18 09:25:51.772218","2","{""vecinode"":""Mio"",""aparcamiento"":""No""}"

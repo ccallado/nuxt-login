@@ -1,0 +1,1 @@
+ALTER TABLE "bloqueos" ADD COLUMN "ventana" varchar(64);

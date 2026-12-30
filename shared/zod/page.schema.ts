@@ -5,6 +5,9 @@ import {
   BUTTON_VARIANTS, COLUMN_CHILD_TYPES, COLUMN_LAYOUTS, CONTENT_BLOCK_TYPES, HEADING_LEVELS, TEXT_ALIGNS,
   isSafeImageUrl, isSafeLink, normalizeImageUrl
 } from '../utils/page-blocks'
+import {
+  CHART_TYPES, DATA_VIEW_BLOCK_TYPES, GROUP_MODES, MAX_FIELD_COLUMNS, MAX_VIEW_FIELDS, SUMMARY_LAYOUTS, VIEW_FORMATS
+} from '../utils/data-views'
 
 export type Page = z.infer<typeof createPageSchema>
 
@@ -12,7 +15,7 @@ export type PageListItem = {
   id: string
   slug: string
   title: string
-  createdAt: string
+  fechaCreacion: string | null
   layout: {
     middleware?: string[]
     layout?: string
@@ -34,7 +37,9 @@ const blockTypeSchema = z.enum([
   'dynamic-table',
   // Contenido web (shared/utils/page-blocks.ts) y columnas
   ...CONTENT_BLOCK_TYPES,
-  'columns'
+  'columns',
+  // Bloques genéricos de datos (shared/utils/data-views.ts)
+  ...DATA_VIEW_BLOCK_TYPES
 ])
 
 // Enlaces e imágenes de los bloques de contenido: rutas internas, anclas o http(s); nunca javascript: ni data:
@@ -110,6 +115,68 @@ const logSchema = z.object({
   date: z.string()
 })
 
+// Bloques genéricos de datos (block.view). El servidor vuelve a validar cada columna contra la tabla real
+// en /api/db/data-view: aquí solo se exige que sean identificadores y se acotan los tamaños.
+// Los desplegables vacíos del editor llegan como '' o null: cuentan como "sin valor".
+const emptyToUndefined = (value: unknown) => (value === '' || value === null ? undefined : value)
+const viewIdentifier = z.string().regex(/^[a-zA-Z_][a-zA-Z0-9_]*$/, 'Nombre de tabla o columna no válido.').max(63)
+const optionalIdentifier = z.preprocess(emptyToUndefined, viewIdentifier.optional())
+const viewSeparator = z.string().max(FK_MAX_SEPARATOR_LENGTH).optional()
+const viewColumns = z.array(viewIdentifier).max(MAX_FIELD_COLUMNS)
+
+const viewFieldSchema = z.object({
+  id: z.string().max(60),
+  label: z.string().max(150).optional().default(''),
+  columns: viewColumns.min(1, 'Cada campo necesita al menos una columna.'),
+  denominator: viewColumns.optional(),
+  separator: viewSeparator,
+  format: z.enum(VIEW_FORMATS).optional().default('text'),
+  color: z.preprocess(emptyToUndefined, z.string().regex(/^#[0-9a-fA-F]{6}$/, 'Color no válido (#rrggbb).').optional())
+})
+const viewFieldsSchema = z.array(viewFieldSchema).max(MAX_VIEW_FIELDS)
+const orderDirSchema = z.preprocess(emptyToUndefined, z.enum(['asc', 'desc']).optional())
+
+const dataViewSchema = z.object({
+  tableName: viewIdentifier,
+  filterColumn: optionalIdentifier,
+  filterParam: optionalIdentifier,
+  yearColumn: optionalIdentifier,
+  year: z.preprocess(emptyToUndefined, z.coerce.number().int().min(1900).max(2200).optional()),
+  orderBy: optionalIdentifier,
+  orderDir: orderDirSchema,
+  groupBy: z.object({
+    column: viewIdentifier,
+    mode: z.enum(GROUP_MODES),
+    labelColumns: viewColumns.optional(),
+    labelSeparator: viewSeparator,
+    label: z.string().max(150).optional()
+  }).optional(),
+  fields: viewFieldsSchema.optional().default([]),
+  layout: z.enum(SUMMARY_LAYOUTS).optional(),
+  chartType: z.enum(CHART_TYPES).optional(),
+  showTotals: z.boolean().optional(),
+  highlightLast: z.boolean().optional(),
+  note: z.string().max(2000).optional(),
+  pickerParam: optionalIdentifier,
+  valueColumn: optionalIdentifier,
+  labelColumns: viewColumns.optional(),
+  labelSeparator: viewSeparator,
+  pickerLabel: z.string().max(100).optional(),
+  showPrint: z.boolean().optional(),
+  titleFields: viewFieldsSchema.optional(),
+  subtitleFields: viewFieldsSchema.optional(),
+  badgeColumn: optionalIdentifier,
+  detail: z.object({
+    tableName: viewIdentifier,
+    linkColumn: viewIdentifier,
+    parentColumn: viewIdentifier,
+    title: z.string().max(150).optional(),
+    fields: viewFieldsSchema.optional().default([]),
+    orderBy: optionalIdentifier,
+    orderDir: orderDirSchema
+  }).optional()
+})
+
 const baseBlockSchema = z.object({
   id: z.string(),
   type: blockTypeSchema,
@@ -161,6 +228,9 @@ const baseBlockSchema = z.object({
   items: z.array(cardSchema).max(48).optional(),
   cardColumns: z.number().int().min(1).max(4).optional(),
   links: z.array(linkButtonSchema).max(12).optional(),
+
+  // Bloques genéricos de datos: tabla, filtros, campos y opciones de cada tipo
+  view: dataViewSchema.optional(),
 
   // Bloque de columnas: distribución sobre 12 (ver COLUMN_LAYOUTS)
   layout: z.enum(COLUMN_LAYOUTS.map(item => item.value) as [string, ...string[]]).optional()
