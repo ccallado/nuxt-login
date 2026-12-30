@@ -29,7 +29,12 @@ services:
       - "3001:3001"
     env_file:
       - .env
+    # Valores propios de Docker: mandan sobre los de .env (que se queda con la configuración local).
+    # Se leen al arrancar el contenedor, así que no hace falta reconstruir la imagen para cambiarlos.
     environment:
+      NUXT_PUBLIC_BASE_API: http://localhost:3001
+      NUXT_PUBLIC_APP_URL: http://localhost:3001
+      NUXT_SESSION_NAME: nuxt-session-docker
       DATABASE_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
       POSTGRES_URL: postgresql://${DB_USER:-ccallado}:${DB_PASSWORD:?Define DB_PASSWORD en el archivo .env}@db:5432/${DB_NAME:-drizzledb}
     depends_on:

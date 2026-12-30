@@ -22,14 +22,14 @@ const fields: AuthFormField[] = [{
   label: 'Email o usuario',
   placeholder: 'Introduce tu email o ADMIN',
   required: true,
-  defaultValue: 'ccallado@hotmail.com'
+  defaultValue: ''
 }, {
   name: 'password',
   label: 'Contraseña',
   type: 'password',
   placeholder: 'Introduce tu contraseña',
   required: true,
-  defaultValue: '12341234'
+  defaultValue: ''
 }, {
   name: 'remember',
   label: 'Recuérdame',

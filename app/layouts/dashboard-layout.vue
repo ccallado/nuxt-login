@@ -59,7 +59,6 @@
 <script setup lang="ts">
 import { onMounted, onUnmounted, computed, ref, provide, watch } from 'vue'
 import type { NavigationMenuItem } from '@nuxt/ui'
-import { useRoute } from 'vue-router'
 import { useSAPAuth } from '~/composables/useSAPAuth'
 
 const config = useRuntimeConfig()
@@ -96,7 +95,6 @@ interface CustomNavigationItem extends NavigationMenuItem {
   children?: CustomNavigationItem[]
 }
 
-const route = useRoute()
 const open = ref(false)
 // Barra lateral plegada o no: en una cookie para que el servidor pinte lo mismo que el navegador
 // (con localStorage el servidor no lo sabía y la hidratación no coincidía).
@@ -259,29 +257,49 @@ const menuItems = computed<NavigationMenuItem[][]>(() => {
   return dbMenuResponse.value.map(group => processMenuItems(group))
 })
 
-// Mapeo plano para el buscador global de la aplicación
-const groups = computed(() => [{
-  id: 'links',
-  etiqueta: 'Go to',
-  items: menuItems.value.flat().map((item) => {
-    const { chip, children, type, defaultOpen, onSelect, ...validProps } = item
+// Buscador (Ctrl+K): todas las páginas del menú que el usuario puede ver, también las de los submenús
+// (menuItems ya viene filtrado por autorización). Cada una lleva como sufijo dónde está en el menú.
+// Un padre sin URL propia no se repite: processMenuItems le pone la de su primer hijo, que ya sale.
+interface EntradaBuscador {
+  id: string
+  label: string
+  suffix?: string
+  icon?: string
+  to: NavigationMenuItem['to']
+  onSelect?: NavigationMenuItem['onSelect']
+}
 
-    return {
-      ...validProps,
-      id: item.direccion?.toString() || item.etiqueta,
-      chip: typeof chip === 'object' ? chip : undefined
+function urlsDe(items: NavigationMenuItem[]): Set<string> {
+  return new Set(items.flatMap(item => [...(item.to ? [String(item.to)] : []), ...urlsDe(item.children ?? [])]))
+}
+
+function paginasDelMenu(items: NavigationMenuItem[], ruta: string[] = []): EntradaBuscador[] {
+  return items.flatMap((item) => {
+    const label = String(item.label ?? '')
+    const hijos = item.children ?? []
+    const propias: EntradaBuscador[] = []
+    const urlDeUnHijo = hijos.length > 0 && urlsDe(hijos).has(String(item.to))
+    if (item.to && !urlDeUnHijo) {
+      propias.push({
+        id: String(item.to),
+        label,
+        suffix: ruta.length ? ruta.join(' › ') : undefined,
+        icon: item.icon,
+        to: item.to,
+        onSelect: item.onSelect
+      })
     }
+    return [...propias, ...paginasDelMenu(hijos, [...ruta, label])]
   })
-},
-{
-  id: 'code',
-  etiqueta: 'Code',
-  items: [{
-    id: 'source',
-    label: 'View page source',
-    icon: 'i-lucide-github',
-    to: `https://github.com/blob/main/app/pages${route.path === '/' ? '/index' : route.path}.vue`,
-    target: '_blank'
-  }]
-}])
+}
+
+const groups = computed(() => {
+  const vistas = new Set<string>()
+  const paginas = paginasDelMenu(menuItems.value.flat()).filter((pagina) => {
+    if (vistas.has(pagina.id)) return false
+    vistas.add(pagina.id)
+    return true
+  })
+  return [{ id: 'paginas', label: 'Ir a', items: paginas }]
+})
 </script>

@@ -20,21 +20,21 @@ const fields: AuthFormField[] = [{
   label: 'Email',
   placeholder: 'Introduce tu email',
   required: true,
-  defaultValue: 'ccallado@hotmail.com'
+  defaultValue: ''
 }, {
   name: 'password',
   label: 'Contraseña',
   type: 'password',
   placeholder: 'Introduce tu contraseña',
   required: true,
-  defaultValue: '12341234'
+  defaultValue: ''
 }, {
   name: 'confirmPassword',
   label: 'Confirma la Contraseña',
   type: 'password',
   placeholder: 'Confirma tu contraseña',
   required: true,
-  defaultValue: '12341234'
+  defaultValue: ''
 }]
 
 const providers = [{
